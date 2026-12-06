@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.lrm7.cubby",
+  "name": "Cubby",
+  "version": "0.4.0",
+  "author": "Muryel Leopoldo",
+  "license": "MIT",
+  "description": "A tray drawer for the Omarchy bar. Import the icons already in your tray in one click, then click a tile to open that plugin's panel right under the arrow.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Cubby",
+    "description": "Tray drawer that imports the icons already in your tray and opens plugin panels under the arrow.",
+    "category": "Bar",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {},
+    "schema": [
+      {
+        "key": "colorIcons",
+        "type": "boolean",
+        "label": "Colorful icons",
+        "description": "Each icon keeps its own color; plain icons get a fixed color from the theme. Off = one color, as before.",
+        "defaultValue": true
+      }
+    ]
+  }
+}
