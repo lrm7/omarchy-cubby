@@ -10,6 +10,7 @@
 - A move or Undo that fails now shows a toast with the shell's message (it used to be recorded where nothing showed it, so a closed panel gave no sign). A failure toast shows a warning, not a check mark.
 - Undo of a bulk move puts each icon back in its original section, next to its neighbour (not just after the neighbour wherever it happens to sit).
 - **Fixed a shell-injection risk in the bulk Undo.** An icon id was pasted into a shell command without being checked. All moves and Undos now pass ids as separate arguments, never as part of a shell string.
+- Refreshed first-run screenshots.
 - Restart the bar once after updating (`omarchy-restart-shell`).
 
 ## 0.4.3 — 2026-12-06

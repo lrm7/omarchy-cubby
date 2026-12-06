@@ -23,6 +23,8 @@ Stored plugins come first, then an APPS section with your tray apps. Each tile s
 - **Nothing is uninstalled.** Cubby only moves icons between your bar and the grid. You can put any of them back, and **Undo** is there right after a move, for a few seconds.
 - **It uses what Omarchy already provides.** App names and icons come from the system tray itself, and plugin panels open the same way a click on a bar icon would.
 
+![First-run import](images/first-run-en.png)
+
 ## Install
 
 Pick one. All of them need Omarchy 4.5.0 or later (see [Compatibility](#compatibility)).
