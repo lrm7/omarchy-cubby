@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 — 2026-12-06
+
+- **Undo's safety check and its write are now one guarded step.** In 0.4.2 the check ran on one read of `shell.json` and the write on a second read, so a change landing in between (for example a widget setting restored by someone else) could still be overwritten. Now the check, the new configuration and the import journal are all computed by a single `jq` run over one snapshot of the file, and that result is swapped in only if the live file is still byte-for-byte that snapshot. If anything changed in the meantime, Cubby recomputes from the fresh file, so the check is re-run against it. Undo is then applied on top of the change or, if it touches what the move touched, refused. After 5 tries without a stable file it gives up and writes nothing.
+- The swap uses `mv --exchange` (an atomic rename that also hands back the file it replaced), so even a write that slips in between the final comparison and the swap is detected and put straight back. Without `mv --exchange` (coreutils older than 9.5, or a filesystem without it) Cubby compares right before a plain rename.
+- Two Cubby updates never run at the same time (a lock in `~/.local/state/cubby/`).
+- The import journal is built from the exact configuration the import is written on, in that same step (it used to be built from a separate earlier read).
+- `drawers.sh import` now requires the journal path.
+- Restart the bar once after updating (`omarchy-restart-shell`).
+
 ## 0.4.2 — 2026-12-06
 
 - **Undo no longer replaces your whole bar configuration.** Moving an icon out of another drawer (Pocket, Bar Folder, ...) used to save a full copy of `shell.json`, and Undo wrote that copy back, so anything changed on the bar between the move and Undo was lost. Now the move records only what it changed, and Undo reverses just that against your current configuration. Every other setting is left as it is.

@@ -10,7 +10,7 @@
 #     plain id live in "widgetSettings").
 #
 # Usage:
-#   drawers.sh import '<json>' [journal]
+#   drawers.sh import '<json>' <journal>
 #       json = [{"id": "...", "drawer": "...", "kind": "pocket"|"folder"}, ...]
 #       Writes a small journal (only what this import changed) to <journal>.
 #   drawers.sh undo <journal>
@@ -19,9 +19,11 @@
 #       been changed since, nothing is written: exit status 3 and a message
 #       on stderr.
 #
-# shell.json is written in one go through Omarchy's official helper
-# (omarchy-shell-config: new file next to it + rename, then reload the bar),
-# so the change either lands whole or not at all.
+# How shell.json is written (see update_config below): everything that decides
+# the new content (the conflict check for undo, the new config, the journal for
+# import) is computed by ONE jq run over ONE snapshot of the file, and that
+# result is swapped in only if the live file is still byte-identical to the
+# snapshot; otherwise the whole thing is recomputed from the fresh file.
 set -eo pipefail
 
 cmd="${1:-}"
@@ -93,9 +95,8 @@ IMPORT='
 # entries lifted into the tray, the entries appended to the tray, and, per
 # drawer, what was taken out of its list (with the list before and after).
 JOURNAL='
-  def journal:
+  def journal($after):
     . as $before
-    | apply as $after
     | ($m | map(.id)) as $ids
     | ($m | map(.drawer)) as $drawers
     | {
@@ -195,36 +196,100 @@ UNDO='
           end))));
 '
 
+# Writes shell.json from a jq program, safely against writers that do not lock
+# (the shell itself writes the file from its own memory, `omarchy bar ...` and
+# the other Omarchy helpers rewrite it too, none of them take a lock).
+#   update_config <journal file or ""> <jq program> [jq args...]
+# The program runs on a snapshot of the file and prints
+#   {"config": <new config>, "journal": <import journal>, "conflicts": [...]}
+# (journal only for import, conflicts only for undo). Non-empty conflicts end
+# the script with exit status 3 and nothing is written.
+#  1. flock on Cubby's own lock: two Cubby updates never interleave.
+#  2. Snapshot, then one jq run computes the conflict check, the new config and
+#     the journal from that same snapshot.
+#  3. Compare-and-swap: swap_in replaces the live file only if it still equals
+#     the snapshot. A change that lands before that makes it recompute from the
+#     fresh file (and re-check conflicts against it), up to 5 times; if the
+#     file never settles, nothing is written and the script fails.
+update_config() {
+  local program="$2" attempt result conflicts target lock_file
+  journal_out="$1"
+  shift 2
+  [[ -s $CONFIG_FILE ]] || fail "shell.json not found"
+  # A shell.json linked from dotfiles is written where it points.
+  target=$(readlink -f "$CONFIG_FILE" 2>/dev/null) || target=""
+  [[ -n $target && -w $(dirname "$target") ]] || target="$CONFIG_FILE"
+
+  lock_file="${XDG_STATE_HOME:-$HOME/.local/state}/cubby/shell-config.lock"
+  mkdir -p "$(dirname "$lock_file")"
+  exec 9>"$lock_file"
+  flock -w 30 9 || fail "another Cubby update is still running"
+
+  snap=$(mktemp)
+  tmp=$(mktemp "$target.XXXXXX")
+  committed=0
+  trap 'rm -f "$snap" "$tmp"; [[ -z $journal_out ]] || rm -f "$journal_out.tmp"; [[ $committed == 1 || -z $journal_out ]] || rm -f "$journal_out"' EXIT
+
+  for attempt in 1 2 3 4 5; do
+    cp -- "$target" "$snap"
+    result=$(jq -S -c "$@" "$program" "$snap") || fail "could not compute the update"
+    conflicts=$(jq -r '(.conflicts // []) | join("; ")' <<<"$result")
+    if [[ -n $conflicts ]]; then
+      echo "cubby: undo refused, the bar changed since the move ($conflicts)" >&2
+      exit 3
+    fi
+    jq -S -e .config <<<"$result" >"$tmp" || fail "could not compute the update"
+    if [[ -n $journal_out ]]; then
+      jq -S -c -e .journal <<<"$result" >"$journal_out.tmp" || fail "could not prepare the undo journal"
+      mv -- "$journal_out.tmp" "$journal_out"
+    fi
+    if swap_in "$snap" "$tmp" "$target"; then
+      committed=1
+      refresh_shell_config
+      return 0
+    fi
+  done
+  fail "shell.json kept changing, nothing was written"
+}
+
+# swap_in <snapshot> <new file> <live file>: puts <new file> in place of the live
+# file only if the live file is exactly the snapshot the new file was built from.
+# Returns 1 (nothing changed) when it is not.
+# With `mv --exchange` (renameat2 RENAME_EXCHANGE) the swap is one atomic step
+# and the file it displaced comes back in <new file>, so a write that slipped in
+# even between the comparison and the swap is seen: it is put straight back and
+# the caller recomputes. Without it (older coreutils, or a filesystem without
+# exchange), the file is compared right before a plain rename.
+swap_in() {
+  local snapshot="$1" fresh="$2" live="$3"
+  cmp -s -- "$snapshot" "$live" || return 1
+  if mv --exchange -- "$fresh" "$live" 2>/dev/null; then
+    cmp -s -- "$snapshot" "$fresh" && return 0
+    mv --exchange -- "$fresh" "$live" || fail "could not put back a concurrent change to shell.json"
+    return 1
+  fi
+  cmp -s -- "$snapshot" "$live" && mv -T -- "$fresh" "$live"
+}
+
 case "$cmd" in
   import)
-    [[ -n $arg ]] || fail "import needs the list"
+    [[ -n $arg && -n $journal ]] || fail "import needs the list and the journal file"
     jq -e 'type == "array"' <<<"$arg" >/dev/null || fail "invalid list"
-    if [[ -n $journal ]]; then
-      mkdir -p "$(dirname "$journal")"
-      # Journals are only useful for the few seconds the Undo toast is up.
-      find "$(dirname "$journal")" -maxdepth 1 -name 'drawer-*.json' -mtime +1 -delete 2>/dev/null || true
-      jq -S -c -e --argjson m "$arg" "$DEFS $IMPORT $JOURNAL journal" "$(source_file)" >"$journal.tmp" \
-        || { rm -f "$journal.tmp"; fail "could not prepare the undo journal"; }
-      mv "$journal.tmp" "$journal"
-    fi
-    commit "$DEFS $IMPORT apply" --argjson m "$arg"
+    mkdir -p "$(dirname "$journal")"
+    # Journals are only useful for the few seconds the Undo toast is up.
+    find "$(dirname "$journal")" -maxdepth 1 -name 'drawer-*.json' -mtime +1 -delete 2>/dev/null || true
+    update_config "$journal" "$DEFS $IMPORT $JOURNAL . as \$before | apply as \$after | {config: \$after, journal: (\$before | journal(\$after))}" --argjson m "$arg"
     echo ok
     ;;
   undo)
     [[ -f $arg ]] || fail "undo journal not found: $arg"
     jq -e 'type == "object" and .v == 1' "$arg" >/dev/null || fail "invalid undo journal: $arg"
-    reasons="$(jq -r --slurpfile j "$arg" "$DEFS $UNDO conflicts | join(\"; \")" "$(source_file)")" \
-      || fail "could not read the shell config"
-    if [[ -n $reasons ]]; then
-      echo "cubby: undo refused, the bar changed since the move ($reasons)" >&2
-      exit 3
-    fi
-    commit "$DEFS $UNDO undo" --slurpfile j "$arg"
+    update_config "" "$DEFS $UNDO . as \$c | (\$c | conflicts) as \$x | {conflicts: \$x, config: (if (\$x | length) == 0 then (\$c | undo) else null end)}" --slurpfile j "$arg"
     rm -f "$arg"
     echo ok
     ;;
   *)
-    echo "usage: drawers.sh import <json> [journal] | undo <journal>" >&2
+    echo "usage: drawers.sh import <json> <journal> | undo <journal>" >&2
     exit 2
     ;;
 esac
