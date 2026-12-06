@@ -90,6 +90,8 @@ var en = {
   cannotOpenPanel: "Cubby can't open this panel. Keep it on the bar?",
 
   cannotSave: "Could not save",
+  undoRefused: "Can't undo: the bar changed since the move",
+  ok: "OK",
   busy: "Working\u2026"
 }
 
@@ -138,6 +140,8 @@ var pt = {
   cannotOpenPanel: "A Cubby n\u00e3o conseguiu abrir este painel. Deixar na barra?",
 
   cannotSave: "N\u00e3o deu para salvar",
+  undoRefused: "N\u00e3o d\u00e1 para desfazer: a barra mudou depois",
+  ok: "OK",
   busy: "Trabalhando\u2026"
 }
 

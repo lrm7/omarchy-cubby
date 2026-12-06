@@ -1165,25 +1165,30 @@ BarWidget {
     var stamp = d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "-" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds())
     return root.backupDir + "/shell.json." + stamp + "-" + Date.now() % 1000 + ".bak"
   }
-  function restoreUndoScript(backupFile) {
+  // Where drawers.sh writes the journal of ONE drawer import (what it changed,
+  // nothing else), so Undo can reverse just that against the live config.
+  function newJournalFile() {
+    return root.stateDir + "/undo/drawer-" + Date.now() + "-" + Math.floor(Math.random() * 100000) + ".json"
+  }
+  function drawerUndoScript(journalFile) {
     // Single-quoted for bash: both paths are ours (pluginDir/stateDir).
     function q(x) { return "'" + String(x).replace(/'/g, "'\\''") + "'" }
-    return "bash " + q(root.pluginDir + "/drawers.sh") + " restore " + q(backupFile)
+    return "bash " + q(root.pluginDir + "/drawers.sh") + " undo " + q(journalFile)
   }
   // One icon held in another drawer, straight into Cubby (Manage page /
   // new-icon notice path for such an id).
   function performDrawerMove(rec, revertSeen) {
     if (root.actionBusy || !rec) return
-    var backupFile = root.newBackupFile()
-    var script = "set -e; mkdir -p \"$(dirname \"$1\")\"; cp -a \"$HOME/.config/omarchy/shell.json\" \"$1\"; bash \"$2/drawers.sh\" import \"$3\""
-    var argv = ["bash", "-lc", script, "cubby-drawer", backupFile, root.pluginDir, JSON.stringify([rec])]
+    var journalFile = root.newJournalFile()
+    var script = "set -e; bash \"$1/drawers.sh\" import \"$2\" \"$3\""
+    var argv = ["bash", "-lc", script, "cubby-drawer", root.pluginDir, JSON.stringify([rec]), journalFile]
     var name = root.friendlyName(rec.id)
     root.actionBusy = true
     root.runScript(argv, function(out, err, code) {
       root.actionBusy = false
       if (code === 0) {
         root.pulseArrow()
-        root.showToast(Strings.fmt(Strings.text.movedToCubby, [name]), root.restoreUndoScript(backupFile), revertSeen)
+        root.showToast(Strings.fmt(Strings.text.movedToCubby, [name]), root.drawerUndoScript(journalFile), revertSeen)
       } else {
         root.actionStatus = String(err || out || "").trim()
       }
@@ -1374,6 +1379,18 @@ BarWidget {
     })
   }
 
+  // Runs argv detached (setsid, output to a log in stateDir) so a bar reload
+  // in the middle of a sequence cannot kill it half-way, and still waits for
+  // its exit code (the .rc file) so the caller gets the real result. A bash
+  // exit code other than 0 comes back with the log as stderr.
+  function detachedArgv(logFile, argv) {
+    var detachScript = "log=\"$1\"; shift; mkdir -p \"$(dirname \"$log\")\"; rm -f \"$log.rc\" \"$log.tmp\"; "
+      + "setsid bash -c 'rc=\"$1\"; shift; \"$@\"; code=$?; echo \"$code\" > \"$rc.tmp\"; mv \"$rc.tmp\" \"$rc\"; exit \"$code\"' cubby-run \"$log.rc\" \"$@\" < /dev/null > \"$log\" 2>&1 & "
+      + "n=0; while [ ! -f \"$log.rc\" ]; do n=$((n+1)); if [ $n -gt 900 ]; then echo \"cubby: timed out ($log)\" >&2; exit 124; fi; sleep 0.2; done; "
+      + "code=$(cat \"$log.rc\"); if [ \"$code\" = 0 ]; then echo ok; exit 0; fi; cat \"$log\" >&2; exit \"$code\""
+    return ["bash", "-lc", detachScript, "cubby-detach", logFile].concat(argv)
+  }
+
   // Bulk move (first-run or "Bring (more) icons from my bar"): backs up
   // shell.json, becomes the arrow first if Cubby is not already it, then
   // moves every picked id into the tray drawer — all one script, so no
@@ -1402,6 +1419,7 @@ BarWidget {
       else plainIds.push(cleanIds[c])
     }
     var backupFile = root.newBackupFile()
+    var journalFile = root.newJournalFile()
 
     var needsHostSwap = root.hostCandidateId !== ""
     var hostId = needsHostSwap ? root.safeId(root.hostCandidateId) : ""
@@ -1436,16 +1454,17 @@ BarWidget {
       }
     }
 
-    // $4 = the exact backup file (0.3.7: named here, so a drawer import's
-    // Undo can restore it), $5 = this plugin's folder, $6 = drawer JSON
-    // ("" when no id comes from another drawer).
+    // $4 = the safety copy of shell.json taken before the Move (kept for
+    // you to look at, Undo never uses it), $5 = this plugin's folder,
+    // $6 = drawer JSON ("" when no id comes from another drawer),
+    // $7 = where drawers.sh writes the journal of that drawer import.
     var drawerJson = drawerRecs.length > 0 ? JSON.stringify(drawerRecs) : ""
-    var head = "set -e; backupDir=\"$1\"; ourId=\"$2\"; hostId=\"$3\"; backupFile=\"$4\"; pluginDir=\"$5\"; drawerJson=\"$6\"; "
+    var head = "set -e; backupDir=\"$1\"; ourId=\"$2\"; hostId=\"$3\"; backupFile=\"$4\"; pluginDir=\"$5\"; drawerJson=\"$6\"; journalFile=\"$7\"; "
       + "mkdir -p \"$backupDir\"; src=\"$HOME/.config/omarchy/shell.json\"; "
       + "[ -f \"$src\" ] && cp -a \"$src\" \"$backupFile\"; "
-    var tail = "if [ -n \"$drawerJson\" ]; then bash \"$pluginDir/drawers.sh\" import \"$drawerJson\"; fi; echo ok"
+    var tail = "if [ -n \"$drawerJson\" ]; then bash \"$pluginDir/drawers.sh\" import \"$drawerJson\" \"$journalFile\"; fi; echo ok"
     var script, argv
-    var fixed = ["bash", "-lc", "", "cubby-bring", root.backupDir, ourId, hostId, backupFile, root.pluginDir, drawerJson]
+    var fixed = ["bash", "-lc", "", "cubby-bring", root.backupDir, ourId, hostId, backupFile, root.pluginDir, drawerJson, journalFile]
     if (fromTray) {
       script = head
         + "omarchy bar move \"$ourId\" --before \"$hostId\"; omarchy plugin disable \"$hostId\"; "
@@ -1454,7 +1473,7 @@ BarWidget {
     } else {
       script = head
         + "if [ -n \"$hostId\" ]; then omarchy bar move \"$ourId\" --before \"$hostId\"; omarchy plugin disable \"$hostId\"; fi; "
-        + "shift 6; for id in \"$@\"; do omarchy bar move \"$id\" --section tray; done; "
+        + "shift 7; for id in \"$@\"; do omarchy bar move \"$id\" --section tray; done; "
         + tail
       argv = fixed.concat(plainIds)
     }
@@ -1468,23 +1487,19 @@ BarWidget {
     // sobreviver, espera o código de saída (arquivo .rc) e mostra o aviso
     // com o Desfazer como antes. Se for recarregado, o aviso se perde, mas a
     // barra fica completa (e o Desfazer da 0.3.6 também só existia aqui).
-    var bringLog = root.stateDir + "/bring-" + Date.now() + ".log"
-    var detachScript = "log=\"$1\"; shift; mkdir -p \"$(dirname \"$log\")\"; rm -f \"$log.rc\" \"$log.tmp\"; "
-      + "setsid bash -c 'rc=\"$1\"; shift; \"$@\"; code=$?; echo \"$code\" > \"$rc.tmp\"; mv \"$rc.tmp\" \"$rc\"; exit \"$code\"' cubby-run \"$log.rc\" \"$@\" < /dev/null > \"$log\" 2>&1 & "
-      + "n=0; while [ ! -f \"$log.rc\" ]; do n=$((n+1)); if [ $n -gt 900 ]; then echo \"cubby: tempo esgotado ($log)\" >&2; exit 124; fi; sleep 0.2; done; "
-      + "code=$(cat \"$log.rc\"); if [ \"$code\" = 0 ]; then echo ok; exit 0; fi; cat \"$log\" >&2; exit \"$code\""
-    argv = ["bash", "-lc", detachScript, "cubby-detach", bringLog].concat(argv)
+    argv = root.detachedArgv(root.stateDir + "/bring-" + Date.now() + ".log", argv)
 
     root.actionBusy = true
     root.runScript(argv, function(out, err, code) {
       root.actionBusy = false
       if (code === 0) {
-        // 0.3.7: com ícone vindo de outra gaveta, o Desfazer devolve a cópia
-        // exata do shell.json salva logo antes (a lista da gaveta muda junto,
-        // e só a cópia devolve tudo como estava). Sem gaveta, igual à 0.3.6.
-        var undoScript = drawerRecs.length > 0
-          ? root.restoreUndoScript(backupFile)
-          : root.buildBulkUndoScript(moves, needsHostSwap, hostId, ourId)
+        // With icons taken out of another drawer, Undo first reverses just
+        // that drawer import (from its journal, against the live config; if
+        // that is refused nothing else is undone), then the same per-icon
+        // reverse as without a drawer.
+        var undoScript = root.buildBulkUndoScript(moves, needsHostSwap, hostId, ourId)
+        if (drawerRecs.length > 0)
+          undoScript = root.drawerUndoScript(journalFile) + " || exit $?; " + undoScript
         root.pulseArrow()
         root.showToast(Strings.fmt(Strings.text.importedToast, [cleanIds.length]), undoScript)
         var seen = root.cloneObj(root.seenMembers)
@@ -1556,13 +1571,15 @@ BarWidget {
     toastTimer.restart()
   }
 
-  // 0.3.4 fix (achado na caixa): o Desfazer em lote pode devolver itens
-  // para left/center -- aí a própria barra recarrega NO MEIO da
-  // sequência e mata o Process deste widget antes do script terminar
-  // (shell.json final != original, Desfazer parcial). Roda destacado
-  // (setsid, entrada/saída redirecionadas para um log em stateDir) para
-  // sobreviver a esse recarregamento; em troca, perde o feedback síncrono
-  // de erro -- o log fica para depuração.
+  // Undo runs detached (setsid, output to a log in stateDir): a bulk Undo can
+  // put items back in left/center, which reloads the bar in the MIDDLE of the
+  // sequence and would kill this widget's Process before the script ends.
+  // The exit code still comes back through detachedArgv when this widget
+  // survives.
+  //
+  // Exit code 3 means drawers.sh refused to undo a drawer move because what
+  // that move changed has been changed again since; the bar is left exactly
+  // as it is and a short toast says so.
   function runUndo() {
     if (!root.toastScript || root.actionBusy) { root.toastVisible = false; return }
     var script = root.toastScript
@@ -1571,16 +1588,21 @@ BarWidget {
     toastTimer.stop()
     root.actionBusy = true
     var logFile = root.stateDir + "/undo-" + Date.now() + ".log"
-    var detached = "mkdir -p \"$(dirname \"$0\")\"; setsid bash -c \"$1\" < /dev/null > \"$0\" 2>&1 & disown; echo detached"
-    root.runScript(["bash", "-lc", detached, logFile, script], function(out, err, code) {
+    root.runScript(root.detachedArgv(logFile, ["bash", "-lc", script]), function(out, err, code) {
       root.actionBusy = false
-      // 0.3.5 fix (prova da caixa, "pontos menores" do brief): sem isto,
-      // desfazer um "Mover para o Cubby" disparado pelo aviso de ícone
-      // novo devolvia o widget para a barra, mas o members.json
-      // continuava marcando o id como "cubby" (achado com o Cirrus na
-      // caixa). O disparo é otimista (o próprio Desfazer já roda
-      // destacado, sem confirmação síncrona -- ver o comentário acima
-      // desta função), consistente com o resto do desenho.
+      if (code === 3) {
+        root.showToast(Strings.text.undoRefused, "", null, Strings.text.ok)
+        hostRecheck.restart()
+        return
+      }
+      if (code !== 0) {
+        root.actionStatus = String(err || out || "").trim()
+        hostRecheck.restart()
+        return
+      }
+      // 0.3.5 fix: undoing a "Move to Cubby" fired from the new-icon notice
+      // put the widget back on the bar but members.json kept marking the id
+      // as "cubby" (seen with Cirrus). Only when the Undo really ran.
       if (revert) {
         var seen = root.cloneObj(root.seenMembers)
         for (var revertId in revert) seen[revertId] = revert[revertId]

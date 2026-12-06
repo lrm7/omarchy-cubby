@@ -85,7 +85,7 @@ For an app tile, Cubby shows what Omarchy's own tray shows: the app's tooltip ti
 - **Import in one click** from the first-run screen, or later from **Manage** → **Bring more from my bar**.
 - When a new icon appears on your bar after that, Cubby shows a small notice with **Move to Cubby** and **Keep on bar**.
 - Every move offers **Undo** for a few seconds, either way.
-- Undo puts icons back exactly as they were before that move.
+- Undo reverses only that move. Anything else you or another plugin changed on your bar in the meantime is left alone. If the icons that move touched were changed again since, Cubby says it can't undo and changes nothing.
 
 <img src="docs/undo.png" width="700" alt="Every move offers Undo for a few seconds, either way">
 

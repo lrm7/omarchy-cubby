@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2 — 2026-12-06
+
+- **Undo no longer replaces your whole bar configuration.** Moving an icon out of another drawer (Pocket, Bar Folder, ...) used to save a full copy of `shell.json`, and Undo wrote that copy back, so anything changed on the bar between the move and Undo was lost. Now the move records only what it changed, and Undo reverses just that against your current configuration. Every other setting is left as it is.
+- If what a move touched has been changed again since (the icon was moved or edited, or put back in its drawer by hand), Undo is refused: nothing is written and the toast says "Can't undo: the bar changed since the move".
+- Undo now reports whether it worked (it used to be fire-and-forget), and a failed Undo no longer updates Cubby's list of seen icons.
+- The full-copy restore path (`drawers.sh restore`) is removed. The safety copy saved before the first-run / **Bring more** Move in `~/.local/state/cubby/backups/` is still made, for you to look at; Undo never uses it.
+- Restart the bar once after updating (`omarchy-restart-shell`).
+
 ## 0.4.1 — 2026-12-06
 
 - App names and icons come from the same tray fields Omarchy already uses (tooltip, title, and icon). A leftover unread counter such as `" (1)"` is stripped from the label. If that value is empty or only a technical name (`__main__.py`), Cubby falls back to the app's desktop or package name.
