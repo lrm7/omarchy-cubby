@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 — 2026-12-06
+
+- **Removed: pulling icons out of other plugins' drawers (Pocket, Bar Folder, ...) and its Undo.** That feature (added in 0.3.7) had to change another plugin's own settings in `shell.json` together with Cubby's tray, in several steps. Omarchy 4.6 gives a bar widget no way to do that as one safe step: only a plugin of kind `bar` can edit the config in-process, and the shell's commands each change one thing. Rather than keep a best-effort version, Cubby no longer does it. `drawers.sh` is deleted.
+- Cubby now only moves icons between the bar and its own tray, each with a single Omarchy command (`omarchy bar move`, plus `omarchy plugin enable` / `disable` to swap the tray arrow, as before). It never writes `shell.json` and never edits another plugin's settings.
+- If you used Pocket or Bar Folder: take the icon out of that plugin first (its own menu), then bring it into Cubby. An icon Pocket only hides is still a normal bar icon and shows up in the list like any other.
+- Undo of a single move names the section the icon must still be in (`--from-section`), so the shell refuses it if the icon has been moved again since. Undo of a bulk move does the same for each icon.
+- **Bulk move:** the steps run in order and stop at the first failure. The toast says how many icons moved and still offers Undo for exactly those. Before, a failure half-way gave no message and no Undo.
+- A move or Undo that fails now shows a toast with the shell's message (it used to be recorded where nothing showed it, so a closed panel gave no sign). A failure toast shows a warning, not a check mark.
+- Undo of a bulk move puts each icon back in its original section, next to its neighbour (not just after the neighbour wherever it happens to sit).
+- **Fixed a shell-injection risk in the bulk Undo.** An icon id was pasted into a shell command without being checked. All moves and Undos now pass ids as separate arguments, never as part of a shell string.
+- Restart the bar once after updating (`omarchy-restart-shell`).
+
 ## 0.4.3 — 2026-12-06
 
 - **Undo's safety check and its write are now one guarded step.** In 0.4.2 the check ran on one read of `shell.json` and the write on a second read, so a change landing in between (for example a widget setting restored by someone else) could still be overwritten. Now the check, the new configuration and the import journal are all computed by a single `jq` run over one snapshot of the file, and that result is swapped in only if the live file is still byte-for-byte that snapshot. If anything changed in the meantime, Cubby recomputes from the fresh file, so the check is re-run against it. Undo is then applied on top of the change or, if it touches what the move touched, refused. After 5 tries without a stable file it gives up and writes nothing.

@@ -415,10 +415,8 @@ BarWidget {
     console.log("CUBBY_PANEL " + id + " via=none")
     var target = root.safeId(id)
     var ourId = root.safeId(root.moduleName)
-    var script = (target && ourId)
-      ? "omarchy bar move \"" + target + "\" --before \"" + ourId + "\""
-      : ""
-    root.showToast(Strings.text.cannotOpenPanel, script, null, Strings.text.keepOnBar)
+    var cmds = (target && ourId) ? [["bar", "move", target, "--from-section", "tray", "--before", ourId]] : []
+    root.showToast(Strings.text.cannotOpenPanel, cmds, null, Strings.text.keepOnBar)
   }
 
   function pressMember(id) {
@@ -927,6 +925,7 @@ BarWidget {
         "[ -n \"$id\" ] && printf '%s\\t%s\\t%s\\n' \"$id\" \"$clone\" \"$name\"; " +
         "done; true"
       hostScanProc.command = ["bash", "-lc", script]
+      root._hostScanOutput = ""
       hostScanProc.running = true
     }
   }
@@ -962,9 +961,10 @@ BarWidget {
   property string _hostScanOutput: ""
 
   // ------------------------------------------------------------------
-  // A single generic script runner, queued so two actions can never land on
-  // the same live shell.json read/write at once. Everything that mutates the
-  // bar or Cubby's own state file below goes through this.
+  // A single generic script runner, queued so two of Cubby's own actions never
+  // interleave their calls to the shell. Everything that mutates the bar or
+  // Cubby's own state file below goes through this. Cubby never writes
+  // shell.json: every bar change goes through the running shell's CLI verbs.
   // ------------------------------------------------------------------
   property var _scriptQueue: []
   property bool _scriptBusy: false
@@ -979,6 +979,11 @@ BarWidget {
     root._scriptBusy = true
     root._scriptCallback = job.cb
     scriptProc.command = job.argv
+    // A new Process run can fire onExited before its StdioCollector has
+    // produced any text, and the fallback below would then reuse the
+    // previous run's "cubby-done N" lines. Clear them first.
+    root._scriptStdout = ""
+    root._scriptStderr = ""
     scriptProc.running = true
   }
   // 0.3.4 fix (achado na caixa): stdout e stderr chegavam juntos num só
@@ -1064,7 +1069,6 @@ BarWidget {
   // segunda camada de defesa cobre um desktop atípico que os tenha lá).
   readonly property var neverBringNamePattern: /workspace|menu|clock|indicator/i
   function bringCandidates() {
-    var held = root.drawerHeld()
     var out = []
     if (root.hostCandidateId !== "") {
       out = root.memberIds.slice()
@@ -1078,122 +1082,14 @@ BarWidget {
         out.push(id)
       }
     }
-    // 0.3.7: ícones guardados em outra gaveta da barra (ver drawerHeld)
-    // entram também -- os que já estão na lista (um membro do Pocket em
-    // 'right') não se repetem.
-    for (var h = 0; h < held.length; h++) if (out.indexOf(held[h].id) === -1) out.push(held[h].id)
     return out
   }
 
-  // ------------------------------------------------------------------
-  // 0.3.7: importar de OUTRA gaveta da barra (pedido do Otto: Pocket e Bar
-  // Folder). Nenhum id de plugin aqui: uma gaveta é qualquer item da barra
-  // (fora o Cubby) cujo próprio item em bar.layout guarda a lista --
-  //  - "members", texto com ids separados por vírgula, de ícones que
-  //    continuam na barra, só escondidos (o jeito do Pocket) -> kind
-  //    "pocket": move o item de onde está para a bandeja do Cubby;
-  //  - "widgets", lista de ids (ou objetos com "id") de ícones que saíram
-  //    da barra e moram dentro da gaveta (o jeito do Bar Folder) -> kind
-  //    "folder": põe o ícone na bandeja do Cubby, com os ajustes que ele
-  //    tinha lá dentro.
-  // Em ambos, o id sai da lista da gaveta na MESMA escrita do shell.json
-  // (drawers.sh, pelo helper oficial omarchy-shell-config), e o Desfazer
-  // devolve a cópia do shell.json salva logo antes.
-  // ------------------------------------------------------------------
-  function drawerHeld() {
-    var layout = bar && bar.layoutConfig ? bar.layoutConfig : null
-    if (!layout) return []
-    var sections = ["left", "centerBegin", "center", "centerEnd", "right"]
-    var onBar = {}
-    var inTray = {}
-    var all = sections.concat(["tray"])
-    for (var a = 0; a < all.length; a++) {
-      var l = layout[all[a]]
-      if (!Array.isArray(l)) continue
-      for (var b = 0; b < l.length; b++) {
-        var bid = l[b] ? String(l[b].id || "") : ""
-        if (!bid) continue
-        onBar[bid] = true
-        if (all[a] === "tray") inTray[bid] = true
-      }
-    }
-    var out = []
-    var taken = {}
-    function usable(wid) {
-      return wid && wid !== root.moduleName && !taken[wid] && !inTray[wid] && !root.isTrayLike(wid)
-    }
-    for (var s = 0; s < sections.length; s++) {
-      var list = layout[sections[s]]
-      if (!Array.isArray(list)) continue
-      for (var i = 0; i < list.length; i++) {
-        var e = list[i]
-        var drawerId = e ? root.safeId(e.id) : ""
-        if (!drawerId || drawerId === root.moduleName) continue
-        if (Array.isArray(e.widgets)) {
-          for (var w = 0; w < e.widgets.length; w++) {
-            var item = e.widgets[w]
-            var wid = root.safeId(typeof item === "string" ? item : (item && item.id))
-            if (usable(wid) && !onBar[wid]) { taken[wid] = true; out.push({ id: wid, drawer: drawerId, kind: "folder" }) }
-          }
-        }
-        if (typeof e.members === "string" && e.members) {
-          var parts = e.members.split(",")
-          for (var m = 0; m < parts.length; m++) {
-            var mid = root.safeId(String(parts[m]).replace(/^\s+|\s+$/g, ""))
-            if (usable(mid) && onBar[mid]) { taken[mid] = true; out.push({ id: mid, drawer: drawerId, kind: "pocket" }) }
-          }
-        }
-      }
-    }
-    return out
-  }
-  function drawerHeldMap() {
-    var held = root.drawerHeld()
-    var map = {}
-    for (var i = 0; i < held.length; i++) map[held[i].id] = held[i]
-    return map
-  }
-  // Row label: a held icon says which drawer it comes from.
-  function bringRowName(id, heldMap) {
-    var rec = heldMap ? heldMap[id] : null
-    var name = root.friendlyName(id)
-    return rec ? Strings.fmt(Strings.text.inDrawer, [name, root.friendlyName(rec.drawer)]) : name
-  }
   function newBackupFile() {
     var d = new Date()
     function two(n) { return (n < 10 ? "0" : "") + n }
     var stamp = d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "-" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds())
     return root.backupDir + "/shell.json." + stamp + "-" + Date.now() % 1000 + ".bak"
-  }
-  // Where drawers.sh writes the journal of ONE drawer import (what it changed,
-  // nothing else), so Undo can reverse just that against the live config.
-  function newJournalFile() {
-    return root.stateDir + "/undo/drawer-" + Date.now() + "-" + Math.floor(Math.random() * 100000) + ".json"
-  }
-  function drawerUndoScript(journalFile) {
-    // Single-quoted for bash: both paths are ours (pluginDir/stateDir).
-    function q(x) { return "'" + String(x).replace(/'/g, "'\\''") + "'" }
-    return "bash " + q(root.pluginDir + "/drawers.sh") + " undo " + q(journalFile)
-  }
-  // One icon held in another drawer, straight into Cubby (Manage page /
-  // new-icon notice path for such an id).
-  function performDrawerMove(rec, revertSeen) {
-    if (root.actionBusy || !rec) return
-    var journalFile = root.newJournalFile()
-    var script = "set -e; bash \"$1/drawers.sh\" import \"$2\" \"$3\""
-    var argv = ["bash", "-lc", script, "cubby-drawer", root.pluginDir, JSON.stringify([rec]), journalFile]
-    var name = root.friendlyName(rec.id)
-    root.actionBusy = true
-    root.runScript(argv, function(out, err, code) {
-      root.actionBusy = false
-      if (code === 0) {
-        root.pulseArrow()
-        root.showToast(Strings.fmt(Strings.text.movedToCubby, [name]), root.drawerUndoScript(journalFile), revertSeen)
-      } else {
-        root.actionStatus = String(err || out || "").trim()
-      }
-      hostRecheck.restart()
-    })
   }
 
   function seedSeenMap() {
@@ -1343,40 +1239,79 @@ BarWidget {
   }
 
   // One icon, one direction: Cubby -> Bar (back in front of the arrow) or
-  // Bar -> Cubby (into the tray drawer). Captures the id's current spot
-  // first, so the 8s toast's Undo can put it back exactly there.
-  // revertSeen (0.3.5, prova da caixa): an optional { id: "bar"|"cubby" }
-  // map, passed straight through to showToast/runUndo -- written to
-  // seenMembers only if THIS move's own Undo actually runs. Only the
-  // new-icon notice's "Move to Cubby" uses it today (see decideNotice):
-  // a plain Manage-page move never touched seenMembers either, so it has
-  // nothing to revert.
+  // Bar -> Cubby (into the tray drawer). Each is ONE `omarchy bar move`, run
+  // by the shell on its own live config. The move names where the icon is
+  // now (--from-section/--from-index), and so does its Undo (--from-section),
+  // so the shell refuses either one if the icon is no longer there.
+  // revertSeen (0.3.5): an optional { id: "bar"|"cubby" } map, passed straight
+  // through to showToast/runUndo -- written to seenMembers only if THIS
+  // move's own Undo actually runs (the new-icon notice's "Move to Cubby").
   function performSingleMove(id, toCubby, revertSeen) {
     if (root.actionBusy) return
     var target = root.safeId(id)
     var ourId = root.safeId(root.moduleName)
-    if (!target || !ourId || !bar) { root.actionStatus = Strings.text.cannotSave; return }
-    if (toCubby) {
-      var held = root.drawerHeldMap()[target]
-      if (held) { root.performDrawerMove(held, revertSeen); return }
-    }
+    if (!target || !ourId || !bar) { root.reportFailure(Strings.text.cannotSave); return }
     var loc = root.locateWidget(target)
+    var ourLoc = root.locateWidget(ourId)
     var name = root.friendlyName(target)
-    var script = toCubby
-      ? "omarchy bar move \"" + target + "\" --section tray"
-      : "omarchy bar move \"" + target + "\" --before \"" + ourId + "\""
+    var move = ["bar", "move", target]
+    if (loc) move = move.concat(["--from-section", loc.section, "--from-index", String(loc.index)])
+    move = move.concat(toCubby ? ["--section", "tray"] : ["--before", ourId])
+    var undo = []
+    if (loc && toCubby)
+      undo = [["bar", "move", target, "--from-section", "tray", "--section", loc.section, "--index", String(loc.index)]]
+    else if (loc && ourLoc)
+      undo = [["bar", "move", target, "--from-section", ourLoc.section, "--section", loc.section, "--index", String(loc.index)]]
     root.actionBusy = true
-    root.runScript(["bash", "-lc", script], function(out, err, code) {
+    root.runScript(root.omarchyArgv([move]), function(out, err, code) {
       root.actionBusy = false
       if (code === 0) {
-        var undo = loc ? ("omarchy bar move \"" + target + "\" --section " + loc.section + " --index " + loc.index) : ""
         if (toCubby) root.pulseArrow()
-        root.showToast(Strings.fmt(toCubby ? Strings.text.movedToCubby : Strings.text.movedToBar, [name]), undo, revertSeen)
+        root.showToast(Strings.fmt(toCubby ? Strings.text.movedToCubby : Strings.text.movedToBar, [name]), undo, revertSeen, undo.length === 0 ? Strings.text.ok : "")
       } else {
-        root.actionStatus = String(err || out || "").trim()
+        root.reportFailure(root.failureText(Strings.text.moveFailed, root.stepsError(out, err)))
       }
       hostRecheck.restart()
     })
+  }
+
+  // Failures are shown as the toast (the panel may be closed), and kept in
+  // actionStatus.
+  function failureText(template, detail) {
+    return detail ? Strings.fmt(template, [detail]) : Strings.text.cannotSave
+  }
+  function reportFailure(text) {
+    root.actionStatus = text
+    root.showToast(text, [], null, Strings.text.ok, false)
+  }
+
+  // Runs a list of `omarchy` commands (each one an array of arguments, never
+  // a shell string, so an id can't be read as shell code) one after the other,
+  // stopping at the first one that fails. Prints "cubby-done N" after the Nth
+  // command and "cubby-failed N" for the one that failed, which is how the
+  // caller knows exactly which ones took effect.
+  readonly property string stepRunner: "n=0; while [ $# -gt 0 ]; do args=(); "
+    + "while [ $# -gt 0 ] && [ \"$1\" != \";\" ]; do args+=(\"$1\"); shift; done; "
+    + "[ $# -eq 0 ] || shift; n=$((n+1)); "
+    + "\"${args[@]}\" > /dev/null || { code=$?; echo \"cubby-failed $n\" >&2; exit \"$code\"; }; "
+    + "echo \"cubby-done $n\"; done"
+  function omarchyArgv(cmds) {
+    var argv = ["bash", "-lc", root.stepRunner, "cubby-steps"]
+    for (var i = 0; i < cmds.length; i++) {
+      if (i > 0) argv.push(";")
+      argv = argv.concat(["omarchy"], cmds[i])
+    }
+    return argv
+  }
+  function stepsDone(out, err) {
+    var m = (String(out || "") + "\n" + String(err || "")).match(/^cubby-done \d+$/gm)
+    return m ? m.length : 0
+  }
+  // What the failed command said, without the runner's own progress lines.
+  function stepsError(out, err) {
+    return (String(err || "") + "\n" + String(out || "")).split("\n").filter(function(l) {
+      return l && l !== "ok" && !/^cubby-(done|failed) \d+$/.test(l)
+    }).join(" ").slice(0, 160)
   }
 
   // Runs argv detached (setsid, output to a log in stateDir) so a bar reload
@@ -1391,13 +1326,15 @@ BarWidget {
     return ["bash", "-lc", detachScript, "cubby-detach", logFile].concat(argv)
   }
 
-  // Bulk move (first-run or "Bring (more) icons from my bar"): backs up
-  // shell.json, becomes the arrow first if Cubby is not already it, then
-  // moves every picked id into the tray drawer — all one script, so no
-  // `omarchy bar move` can land on a shell.json read half-way through. Builds
-  // its own exact-reverse Undo script from each id's position just before
-  // this ran (Clara's rule 9: "devolve a barra exatamente como estava, na
-  // mesma ordem").
+  // Bulk move (first-run or "Bring (more) icons from my bar"). Each step is
+  // one `omarchy` command run by the shell, in order, stopping at the first
+  // failure; the steps that took effect are reported and still get their Undo.
+  //  - Cubby is not the arrow yet (hostCandidateId set): the picked icons
+  //    already sit in the tray, so the move is only the swap of the arrow
+  //    (Cubby in front of the current one, which is then disabled).
+  //  - Cubby is the arrow: every picked bar icon goes into the tray.
+  // Before anything moves, a copy of shell.json is saved to the backups
+  // folder, for you to look at (Cubby only reads shell.json to make it).
   function startBringIcons(ids) {
     if (root.actionBusy) return
     var ourId = root.safeId(root.moduleName)
@@ -1409,146 +1346,114 @@ BarWidget {
     }
     if (cleanIds.length === 0) { root.panelMode = "grid"; return }
 
-    // 0.3.7: ids guardados em outra gaveta seguem por drawers.sh (uma
-    // escrita só do shell.json); o resto segue exatamente como na 0.3.6.
-    var heldMap = root.drawerHeldMap()
-    var drawerRecs = []
-    var plainIds = []
-    for (var c = 0; c < cleanIds.length; c++) {
-      if (heldMap[cleanIds[c]]) drawerRecs.push(heldMap[cleanIds[c]])
-      else plainIds.push(cleanIds[c])
-    }
-    var backupFile = root.newBackupFile()
-    var journalFile = root.newJournalFile()
-
     var needsHostSwap = root.hostCandidateId !== ""
     var hostId = needsHostSwap ? root.safeId(root.hostCandidateId) : ""
-    // 0.3.5 fix (prova da caixa, F1/ponto 1 do brief): enquanto o Cubby
-    // não é a seta, bringCandidates() já oferece só os ids que estão em
-    // `layout.tray` (ver acima) -- "Mover" aqui não move nada, eles já
-    // estão na bandeja; é só a troca da seta. Rodar `omarchy bar move
-    // --section tray` de novo neles seria, no mínimo, uma reescrita
-    // inútil do shell.json (e no limite reordenaria a bandeja); pior,
-    // era esse laço que, com a semântica antiga de bringCandidates
-    // (lendo 'right'), esvaziava a barra visível. `fromTray` é
-    // exatamente needsHostSwap, porque só nesse estado os candidatos
-    // oferecidos vêm da bandeja.
-    var fromTray = needsHostSwap
+    if (needsHostSwap && !hostId) { root.reportFailure(Strings.text.cannotSave); return }
 
-    // Captures each id's PREVIOUS SIBLING (not a raw index): the host swap
-    // right below inserts/removes a widget in that very same section, which
-    // would shift any raw index captured now. An id anchor survives that
-    // shift because it says "put me back right after this neighbor",
-    // whoever else moved around it in the meantime. Not needed when
-    // fromTray: nothing is being relocated, so there is nothing to reverse
-    // per id (buildBulkUndoScript below still reverses the host swap).
+    var cmds = []
     var moves = []
-    if (!fromTray) {
-      for (var j = 0; j < plainIds.length; j++) {
-        var loc = root.locateWidget(plainIds[j])
+    if (needsHostSwap) {
+      cmds.push(["bar", "move", ourId, "--before", hostId])
+      cmds.push(["plugin", "disable", hostId])
+    } else {
+      for (var j = 0; j < cleanIds.length; j++) {
+        var loc = root.locateWidget(cleanIds[j])
         if (!loc) continue
+        // The previous neighbour (an id, not a raw index: the moves before it
+        // shift indexes) is where Undo puts the icon back.
         var siblings = bar && bar.layoutConfig ? bar.layoutConfig[loc.section] : null
         var prev = Array.isArray(siblings) && loc.index > 0 ? siblings[loc.index - 1] : null
-        var afterId = prev ? String(prev.id || "") : ""
-        moves.push({ id: plainIds[j], fromSection: loc.section, fromIndex: loc.index, afterId: afterId })
+        moves.push({ id: cleanIds[j], fromSection: loc.section, fromIndex: loc.index, afterId: prev ? root.safeId(prev.id) : "" })
+        cmds.push(["bar", "move", cleanIds[j], "--from-section", loc.section, "--section", "tray"])
       }
+      if (cmds.length === 0) { root.panelMode = "grid"; return }
     }
+    var hostLoc = needsHostSwap ? root.locateWidget(hostId) : null
+    var ourLoc = needsHostSwap ? root.locateWidget(ourId) : null
+    var backupFile = root.newBackupFile()
 
-    // $4 = the safety copy of shell.json taken before the Move (kept for
-    // you to look at, Undo never uses it), $5 = this plugin's folder,
-    // $6 = drawer JSON ("" when no id comes from another drawer),
-    // $7 = where drawers.sh writes the journal of that drawer import.
-    var drawerJson = drawerRecs.length > 0 ? JSON.stringify(drawerRecs) : ""
-    var head = "set -e; backupDir=\"$1\"; ourId=\"$2\"; hostId=\"$3\"; backupFile=\"$4\"; pluginDir=\"$5\"; drawerJson=\"$6\"; journalFile=\"$7\"; "
-      + "mkdir -p \"$backupDir\"; src=\"$HOME/.config/omarchy/shell.json\"; "
-      + "[ -f \"$src\" ] && cp -a \"$src\" \"$backupFile\"; "
-    var tail = "if [ -n \"$drawerJson\" ]; then bash \"$pluginDir/drawers.sh\" import \"$drawerJson\" \"$journalFile\"; fi; echo ok"
-    var script, argv
-    var fixed = ["bash", "-lc", "", "cubby-bring", root.backupDir, ourId, hostId, backupFile, root.pluginDir, drawerJson, journalFile]
-    if (fromTray) {
-      script = head
-        + "omarchy bar move \"$ourId\" --before \"$hostId\"; omarchy plugin disable \"$hostId\"; "
-        + tail
-      argv = fixed
-    } else {
-      script = head
-        + "if [ -n \"$hostId\" ]; then omarchy bar move \"$ourId\" --before \"$hostId\"; omarchy plugin disable \"$hostId\"; fi; "
-        + "shift 7; for id in \"$@\"; do omarchy bar move \"$id\" --section tray; done; "
-        + tail
-      argv = fixed.concat(plainIds)
+    function movedIds(done) {
+      return needsHostSwap ? (done >= 2 ? cleanIds : []) : moves.slice(0, done).map(function(m) { return m.id })
     }
-    argv[2] = script
-
-    // 0.3.7 (revisão): o Mover roda DESTACADO, como o Desfazer. Na barra, a
-    // troca da seta e as mudanças de seção podem recarregar a própria barra
-    // no meio da sequência (visto na caixa sobrecarregada: a seta trocou e o
-    // resto ficou por fazer) e uma recarga mata o Process deste widget. Com
-    // setsid a sequência termina de qualquer jeito; este widget, se
-    // sobreviver, espera o código de saída (arquivo .rc) e mostra o aviso
-    // com o Desfazer como antes. Se for recarregado, o aviso se perde, mas a
-    // barra fica completa (e o Desfazer da 0.3.6 também só existia aqui).
-    argv = root.detachedArgv(root.stateDir + "/bring-" + Date.now() + ".log", argv)
+    function markSeen(movedList) {
+      if (movedList.length === 0) return
+      var seen = root.cloneObj(root.seenMembers)
+      for (var k = 0; k < movedList.length; k++) seen[movedList[k]] = "cubby"
+      root.seenMembers = seen
+      root.saveCubbyState()
+    }
 
     root.actionBusy = true
-    root.runScript(argv, function(out, err, code) {
-      root.actionBusy = false
-      if (code === 0) {
-        // With icons taken out of another drawer, Undo first reverses just
-        // that drawer import (from its journal, against the live config; if
-        // that is refused nothing else is undone), then the same per-icon
-        // reverse as without a drawer.
-        var undoScript = root.buildBulkUndoScript(moves, needsHostSwap, hostId, ourId)
-        if (drawerRecs.length > 0)
-          undoScript = root.drawerUndoScript(journalFile) + " || exit $?; " + undoScript
-        root.pulseArrow()
-        root.showToast(Strings.fmt(Strings.text.importedToast, [cleanIds.length]), undoScript)
-        var seen = root.cloneObj(root.seenMembers)
-        for (var k = 0; k < cleanIds.length; k++) seen[cleanIds[k]] = "cubby"
-        root.seenMembers = seen
-        root.saveCubbyState()
-        root.panelMode = "grid"
-      } else {
-        root.actionStatus = String(err || out || "").trim()
+    root.runScript(["bash", "-lc",
+      "mkdir -p \"$1\" && { [ ! -f \"$HOME/.config/omarchy/shell.json\" ] || cp -a \"$HOME/.config/omarchy/shell.json\" \"$2\"; }",
+      "cubby-backup", root.backupDir, backupFile], function(bout, berr, bcode) {
+      if (bcode !== 0) {
+        root.actionBusy = false
+        root.reportFailure(root.failureText(Strings.text.moveFailed, String(berr || bout || "").trim().slice(0, 160)))
+        hostRecheck.restart()
+        return
       }
-      hostRecheck.restart()
+      // Detached (setsid, output to a log in stateDir): moving icons in left/
+      // center, or the arrow swap, can reload the bar in the middle of the
+      // sequence and a reload kills this widget's Process. The sequence
+      // finishes anyway; this widget, if it survives, gets the exit code.
+      var argv = root.detachedArgv(root.stateDir + "/bring-" + Date.now() + ".log", root.omarchyArgv(cmds))
+      root.runScript(argv, function(out, err, code) {
+        root.actionBusy = false
+        var done = code === 0 ? cmds.length : root.stepsDone(out, err)
+        var undo = needsHostSwap
+          ? root.swapUndoCmds(done, hostId, ourId, hostLoc, ourLoc)
+          : root.bulkUndoCmds(moves, done)
+        if (code === 0) {
+          root.pulseArrow()
+          root.showToast(Strings.fmt(Strings.text.importedToast, [cleanIds.length]), undo)
+          markSeen(cleanIds)
+          root.panelMode = "grid"
+        } else {
+          var detail = root.stepsError(out, err)
+          markSeen(movedIds(done))
+          if (undo.length === 0) root.reportFailure(root.failureText(Strings.text.moveFailed, detail))
+          else if (needsHostSwap) root.showToast(root.failureText(Strings.text.moveFailed, detail), undo, null, "", false)
+          else root.showToast(Strings.fmt(Strings.text.partialMoved, [done, moves.length, detail || Strings.text.cannotSave]), undo, null, "", false)
+        }
+        hostRecheck.restart()
+      })
     })
   }
 
-  // Reverse of startBringIcons, built from the exact pre-move snapshot:
-  // reinsert each moved id right after its captured neighbor (NOT a raw
-  // index — the host swap below still has to run in this same section, and
-  // a raw index captured before it would land wrong once that neighbor
-  // count changes), ascending by original index so a neighbor that was
-  // ALSO moved is already back in place by the time the next one chains
-  // off it; then, only if this bulk action also made Cubby the arrow, undo
-  // that too — host back first, Cubby's own disable last, since that is
-  // the step that takes this widget itself down. Host-swap undo runs AFTER
-  // every reinsertion so each one still finds its original section exactly
-  // as full as it captured it (host's own temporary slot still occupied).
-  function buildBulkUndoScript(moves, needsHostSwap, hostId, ourId) {
-    var sorted = moves.slice().sort(function(a, b) { return a.fromIndex - b.fromIndex })
-    var lines = ["set -e"]
-    for (var i = 0; i < sorted.length; i++) {
-      var m = sorted[i]
-      lines.push(m.afterId
-        ? ("omarchy bar move \"" + m.id + "\" --after \"" + m.afterId + "\"")
-        : ("omarchy bar move \"" + m.id + "\" --section " + m.fromSection + " --index 0"))
-    }
-    if (needsHostSwap && hostId) {
-      lines.push("omarchy plugin enable \"" + hostId + "\" --before \"" + ourId + "\"")
-      lines.push("omarchy plugin disable \"" + ourId + "\"")
-    }
-    return lines.join("; ")
+  // Undo of the icons that DID move, in the order they were taken from the
+  // bar (ascending original index, so a neighbour that was also moved is
+  // already back by the time the next one is put after it). Each one says it
+  // must still be in the tray, so the shell refuses an icon that moved again.
+  function bulkUndoCmds(moves, done) {
+    return moves.slice(0, done).sort(function(a, b) { return a.fromIndex - b.fromIndex }).map(function(m) {
+      return ["bar", "move", m.id, "--from-section", "tray"].concat(m.afterId
+        ? ["--section", m.fromSection, "--after", m.afterId]
+        : ["--section", m.fromSection, "--index", String(m.fromIndex)])
+    })
+  }
+
+  // Undo of the arrow swap: when both steps took effect, the old arrow comes
+  // back in front of Cubby and Cubby is taken off the bar (the last step,
+  // since it takes this widget itself down); when only the first did, Cubby
+  // goes back where it was.
+  function swapUndoCmds(done, hostId, ourId, hostLoc, ourLoc) {
+    if (done >= 2)
+      return [["plugin", "enable", hostId, "--before", ourId], ["plugin", "disable", ourId]]
+    if (done === 1 && hostLoc && ourLoc)
+      return [["bar", "move", ourId, "--from-section", hostLoc.section, "--section", ourLoc.section, "--index", String(ourLoc.index)]]
+    return []
   }
 
   // ------------------------------------------------------------------
   // The one Undo toast (Clara's rule 9 / rule 12): every change shows it for
-  // 8s, with its own exact-reverse script. Letting the window pass simply
+  // 8s, with its own exact-reverse commands. Letting the window pass simply
   // leaves the change as it is -- there is no other, longer-lived Undo
   // surface in this design.
   // ------------------------------------------------------------------
   property string toastText: ""
-  property string toastScript: ""
+  // The Undo: a list of `omarchy` commands, each an array of arguments.
+  property var toastUndo: []
   property string toastActionText: ""
   property bool toastVisible: false
   // 0.3.5 (prova da caixa): { id: "bar"|"cubby" } a gravar em seenMembers
@@ -1562,41 +1467,40 @@ BarWidget {
     onTriggered: root.toastVisible = false
   }
 
-  function showToast(message, undoScript, revertSeen, actionText) {
+  property bool toastSuccess: true
+  function showToast(message, undoCmds, revertSeen, actionText, success) {
     root.toastText = message
-    root.toastScript = undoScript || ""
+    root.toastUndo = undoCmds || []
     root.toastRevertSeen = revertSeen || null
     root.toastActionText = actionText || ""
+    root.toastSuccess = success !== false
     root.toastVisible = true
     toastTimer.restart()
   }
 
   // Undo runs detached (setsid, output to a log in stateDir): a bulk Undo can
   // put items back in left/center, which reloads the bar in the MIDDLE of the
-  // sequence and would kill this widget's Process before the script ends.
-  // The exit code still comes back through detachedArgv when this widget
-  // survives.
-  //
-  // Exit code 3 means drawers.sh refused to undo a drawer move because what
-  // that move changed has been changed again since; the bar is left exactly
-  // as it is and a short toast says so.
+  // sequence and would kill this widget's Process before it ends. The exit
+  // code still comes back through detachedArgv when this widget survives.
+  // Every command names the section the icon must still be in, so the shell
+  // refuses (and the toast says so) an icon that has moved since.
   function runUndo() {
-    if (!root.toastScript || root.actionBusy) { root.toastVisible = false; return }
-    var script = root.toastScript
+    var cmds = root.toastUndo
+    if (cmds.length === 0 || root.actionBusy) { root.toastVisible = false; return }
     var revert = root.toastRevertSeen
     root.toastVisible = false
     toastTimer.stop()
     root.actionBusy = true
     var logFile = root.stateDir + "/undo-" + Date.now() + ".log"
-    root.runScript(root.detachedArgv(logFile, ["bash", "-lc", script]), function(out, err, code) {
+    root.runScript(root.detachedArgv(logFile, root.omarchyArgv(cmds)), function(out, err, code) {
       root.actionBusy = false
-      if (code === 3) {
-        root.showToast(Strings.text.undoRefused, "", null, Strings.text.ok)
-        hostRecheck.restart()
-        return
-      }
       if (code !== 0) {
-        root.actionStatus = String(err || out || "").trim()
+        var done = root.stepsDone(out, err)
+        var detail = root.stepsError(out, err)
+        if (done > 0)
+          root.reportFailure(Strings.fmt(Strings.text.undoPartial, [done, cmds.length, detail || Strings.text.cannotSave]))
+        else
+          root.reportFailure(root.failureText(Strings.text.undoFailed, detail))
         hostRecheck.restart()
         return
       }
@@ -1629,11 +1533,7 @@ BarWidget {
     var out = {}
     var ids = root.bringCandidates()
     var preChecked = root.hostCandidateId !== ""
-    // 0.3.7: um ícone guardado em outra gaveta já está escondido -- passar
-    // para o Cubby não muda nada visível, então vem marcado (mesma regra
-    // dos ícones da bandeja acima).
-    var held = root.drawerHeldMap()
-    for (var i = 0; i < ids.length; i++) out[ids[i]] = preChecked || !!held[ids[i]]
+    for (var i = 0; i < ids.length; i++) out[ids[i]] = preChecked
     return out
   }
   function checkedBringIds() {
@@ -2218,9 +2118,8 @@ BarWidget {
           accentColor: root.accentColor
           barRows: {
             var ids = root.bringCandidates()
-            var held = root.drawerHeldMap()
             var out = []
-            for (var i = 0; i < ids.length; i++) out.push({ id: ids[i], name: root.bringRowName(ids[i], held), glyph: root.glyphForAnywhere(ids[i]), color: root.iconColorFor(ids[i]) })
+            for (var i = 0; i < ids.length; i++) out.push({ id: ids[i], name: root.friendlyName(ids[i]), glyph: root.glyphForAnywhere(ids[i]), color: root.iconColorFor(ids[i]) })
             return out
           }
           cubbyRows: {
@@ -2250,9 +2149,8 @@ BarWidget {
           scanning: root.hostScanBusy
           rows: {
             var ids = root.bringCandidates()
-            var held = root.drawerHeldMap()
             var out = []
-            for (var i = 0; i < ids.length; i++) out.push({ id: ids[i], name: root.bringRowName(ids[i], held), glyph: root.glyphForAnywhere(ids[i]), color: root.iconColorFor(ids[i]) })
+            for (var i = 0; i < ids.length; i++) out.push({ id: ids[i], name: root.friendlyName(ids[i]), glyph: root.glyphForAnywhere(ids[i]), color: root.iconColorFor(ids[i]) })
             return out
           }
           checked: root.bringChecked
@@ -2781,6 +2679,7 @@ BarWidget {
         text: root.toastText
         undoText: root.toastActionText || Strings.text.undo
         okColor: root.okColor
+        success: root.toastSuccess
         accentColor: root.accentColor
         surfaceColor: root.surfaceColor
         foreground: root.foreground

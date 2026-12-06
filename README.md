@@ -23,8 +23,6 @@ Stored plugins come first, then an APPS section with your tray apps. Each tile s
 - **Nothing is uninstalled.** Cubby only moves icons between your bar and the grid. You can put any of them back, and **Undo** is there right after a move, for a few seconds.
 - **It uses what Omarchy already provides.** App names and icons come from the system tray itself, and plugin panels open the same way a click on a bar icon would.
 
-![First-run import](images/first-run-en.png)
-
 ## Install
 
 Pick one. All of them need Omarchy 4.5.0 or later (see [Compatibility](#compatibility)).
@@ -85,7 +83,8 @@ For an app tile, Cubby shows what Omarchy's own tray shows: the app's tooltip ti
 - **Import in one click** from the first-run screen, or later from **Manage** → **Bring more from my bar**.
 - When a new icon appears on your bar after that, Cubby shows a small notice with **Move to Cubby** and **Keep on bar**.
 - Every move offers **Undo** for a few seconds, either way.
-- Undo reverses only that move. Anything else you or another plugin changed on your bar in the meantime is left alone. If the icons that move touched were changed again since, Cubby says it can't undo and changes nothing.
+- Undo puts each icon back where it was, and only that icon. If an icon has been moved again since, the Omarchy shell refuses that step and Cubby tells you it couldn't undo; the rest of your bar is left alone.
+- Cubby moves icons only with Omarchy's own commands (`omarchy bar move`, and `omarchy plugin enable` / `disable` to swap the tray arrow). It never edits `shell.json` or another plugin's settings.
 
 <img src="docs/undo.png" width="700" alt="Every move offers Undo for a few seconds, either way">
 

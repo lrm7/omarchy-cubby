@@ -1,13 +1,14 @@
 import QtQuick
 
-// The 8s Undo toast (Clara's cubby-ux LEIAME rules 9 and 12): a check, the
-// message, "Undo" in the accent color, and a 2px line that runs out over
-// the same 8 seconds the toast is shown for.
+// The 8s toast (Clara's cubby-ux LEIAME rules 9 and 12): a check on success
+// (or a warning on failure), the message, the action ("Undo" or "OK") in the
+// accent color, and a 2px line that runs out over the same 8 seconds.
 Item {
   id: root
   required property string text
   required property string undoText
   required property color okColor
+  property bool success: true
   required property color accentColor
   required property color surfaceColor
   required property color foreground
@@ -38,8 +39,8 @@ Item {
 
       Text {
         textFormat: Text.PlainText
-        text: "\uf00c"
-        color: root.okColor
+        text: root.success ? "\uf00c" : "\uf071"
+        color: root.success ? root.okColor : "#e0af68"
         font.family: root.fontFamily
         font.pixelSize: 13
         anchors.verticalCenter: parent.verticalCenter

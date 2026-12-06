@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.lrm7.cubby",
   "name": "Cubby",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "author": "Muryel Leopoldo",
   "license": "MIT",
   "description": "A tray drawer for the Omarchy bar. Import the icons already in your tray in one click, then click a tile to open that plugin's panel right under the arrow.",

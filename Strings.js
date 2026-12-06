@@ -80,9 +80,10 @@ var en = {
   movedToCubby: "{0} moved to Cubby",
   movedToBar: "{0} moved to your bar",
   importedToast: "{0} icons moved to Cubby",
-  // 0.3.7: a row for an icon kept in another bar drawer (Pocket, Bar
-  // Folder...): "<name> · <drawer>".
-  inDrawer: "{0} \u00b7 {1}",
+  moveFailed: "Couldn't move: {0}",
+  partialMoved: "Only {0} of {1} icons moved: {2}",
+  undoFailed: "Couldn't undo: {0}",
+  undoPartial: "Only {0} of {1} steps undone: {2}",
 
   newIconTitle: "New icon: {0}",
   moveToCubby: "Move to Cubby",
@@ -90,7 +91,6 @@ var en = {
   cannotOpenPanel: "Cubby can't open this panel. Keep it on the bar?",
 
   cannotSave: "Could not save",
-  undoRefused: "Can't undo: the bar changed since the move",
   ok: "OK",
   busy: "Working\u2026"
 }
@@ -132,7 +132,10 @@ var pt = {
   movedToCubby: "{0} foi para o Cubby",
   movedToBar: "{0} voltou para a barra",
   importedToast: "{0} \u00edcones foram para o Cubby",
-  inDrawer: "{0} \u00b7 {1}",
+  moveFailed: "N\u00e3o deu para mover: {0}",
+  partialMoved: "S\u00f3 {0} de {1} \u00edcones foram: {2}",
+  undoFailed: "N\u00e3o deu para desfazer: {0}",
+  undoPartial: "S\u00f3 {0} de {1} passos foram desfeitos: {2}",
 
   newIconTitle: "Novo \u00edcone: {0}",
   moveToCubby: "Mover para o Cubby",
@@ -140,7 +143,6 @@ var pt = {
   cannotOpenPanel: "A Cubby n\u00e3o conseguiu abrir este painel. Deixar na barra?",
 
   cannotSave: "N\u00e3o deu para salvar",
-  undoRefused: "N\u00e3o d\u00e1 para desfazer: a barra mudou depois",
   ok: "OK",
   busy: "Trabalhando\u2026"
 }
