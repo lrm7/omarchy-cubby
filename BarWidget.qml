@@ -49,7 +49,20 @@ BarWidget {
   property var activeTrayAnchor: null
   property var submenuStack: []
   property bool menuLevelSettling: false
-  property bool trayMenuOpen: false
+  // 0.4.1 (right-click fix): one context menu at a time, drawn inside the
+  // Cubby window itself (see menuLayer in the card). "" = none, "tray" = an
+  // app's own tray menu, "member" = the plugin tile menu. A single value is
+  // what makes "two menus at once" impossible.
+  property string menuKind: ""
+  readonly property bool trayMenuOpen: menuKind === "tray"
+  readonly property bool memberMenuOpen: menuKind === "member"
+  property string memberMenuId: ""
+  // The tile the menu hangs from, in Cubby window coordinates (stored when
+  // the menu opens, so it survives the tile being rebuilt).
+  property real menuAnchorX: 0
+  property real menuAnchorY: 0
+  property real menuAnchorW: 0
+  property real menuAnchorH: 0
 
   // The bar parents its tray section (a ModuleList of real ModuleSlots) here.
   // Bar.qml ModuleSlot.hostsTraySection only checks that this property exists.
@@ -156,12 +169,11 @@ BarWidget {
   }
 
   // ------------------------------------------------------------------
-  // 0.3.7: nome legível para programas da bandeja que se registram com um
-  // nome de arquivo (o TRCC da mesa aparecia como "__main__.py", porque é
-  // aberto como `python3 -m trcc gui`). Genérico: sni-names.sh acha o
-  // processo dono de cada ícone e o atalho .desktop do programa (Name) --
-  // nenhum programa é conhecido pelo nome aqui. Um título que já é um nome
-  // de verdade ("CoolerControl") fica como está.
+  // App labels use the same fields as omarchy.tray's trayTooltip()
+  // (tooltipTitle || title || id), then strip a trailing unread counter.
+  // sni-names.sh (process + .desktop Name) is only a fallback when that
+  // value is empty or technical (__main__.py, a status-icon id, etc.).
+  // Icons use item.icon, the same property the stock tray draws.
   // ------------------------------------------------------------------
   property var sniNameMap: ({})
   readonly property string pluginDir: {
@@ -170,35 +182,70 @@ BarWidget {
     try { u = decodeURIComponent(u) } catch (e) {}
     return u.replace(/\/+$/, "")
   }
+  // Drop a trailing unread counter the tray sometimes appends to ToolTip
+  // or Title ("Grok Bot (1)", "App [3]"). Parentheses in the middle of a
+  // real name are left alone.
+  function stripUnreadCount(s) {
+    return String(s || "").replace(/^\s+|\s+$/g, "").replace(/\s*(\(\d+\)|\[\d+\])\s*$/, "")
+  }
   function isTechnicalName(s) {
     var t = String(s || "").replace(/^\s+|\s+$/g, "")
     if (!t) return true
     if (/^__/.test(t)) return true
+    if (/^(main|__main__|__init__)(\.(py|pyw|pyc))?$/i.test(t)) return true
     if (/\.(py|pyw|pyc|sh|pl|rb|js|mjs|jar|exe|bin|appimage)$/i.test(t)) return true
     if (/^(python[0-9.]*|perl|ruby|node|java|bash|sh)$/i.test(t)) return true
+    // A whole command line (Electron often stuffs flags into the "name").
+    if (/\s--/.test(t)) return true
+    // SNI ids like "Grok Bot_status_icon_1" are not a label.
+    if (/_status_icon(_\d+)?$/i.test(t)) return true
     return false
   }
-  function sniDisplayName(item) {
+  function prettySniId(s) {
+    var t = String(s || "").replace(/^\s+|\s+$/g, "")
+    t = t.replace(/\.(py|pyw|pyc|sh|pl|rb|js)$/i, "")
+    t = t.replace(/_status_icon(_\d+)?$/i, "")
+    t = t.replace(/[_]+/g, " ").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "")
+    if (!t || root.isTechnicalName(t)) return ""
+    return t
+  }
+  // Same fields and order as omarchy.tray's trayTooltip() in
+  // /usr/share/omarchy/shell/plugins/bar/widgets/Tray.qml:
+  // item.tooltipTitle || item.title || item.id.
+  function systemTrayLabel(item) {
     if (!item) return ""
-    var title = String(item.title || "")
-    if (!root.isTechnicalName(title)) return title
-    var mapped = root.sniNameMap[String(item.id || "")]
-    if (mapped && !root.isTechnicalName(mapped)) return mapped
-    var tip = ""
-    try { tip = String(item.tooltipTitle || "") } catch (e) { tip = "" }
-    if (tip && !root.isTechnicalName(tip) && tip.length <= 40) return tip
-    return title || String(item.id || "")
+    var tip = "", title = "", id = ""
+    try { tip = String(item.tooltipTitle || "") } catch (e1) { tip = "" }
+    try { title = String(item.title || "") } catch (e2) { title = "" }
+    try { id = String(item.id || "") } catch (e3) { id = "" }
+    return root.stripUnreadCount(tip || title || id)
+  }
+  function sniDisplayName(item) {
+    if (!item) return "App"
+    var system = root.systemTrayLabel(item)
+    if (system && !root.isTechnicalName(system) && system.length <= 60) return system
+    var id = ""
+    try { id = String(item.id || "").replace(/^\s+|\s+$/g, "") } catch (e) { id = "" }
+    var mapped = root.sniNameMap[id] ? String(root.sniNameMap[id]) : ""
+    var cands = [mapped, root.prettySniId(id)]
+    for (var i = 0; i < cands.length; i++) {
+      var c = String(cands[i] || "").replace(/^\s+|\s+$/g, "")
+      if (c && !root.isTechnicalName(c) && c.length <= 60) return c
+    }
+    return "App"
   }
   function refreshSniNames() {
     if (sniNamesProc.running || !root.pluginDir) return
-    // Só os itens cujo título é só nome de arquivo são procurados.
+    // Only ask sni-names.sh when Omarchy's own tray label is empty or
+    // technical. The script is a fallback, not the first source.
     var wanted = []
     var items = root.trayItems
     for (var i = 0; i < items.length; i++) {
       var it = items[i]
       if (!it) continue
       var sid = String(it.id || "")
-      if (sid && root.isTechnicalName(it.title) && wanted.indexOf(sid) === -1) wanted.push(sid)
+      var system = root.systemTrayLabel(it)
+      if (sid && root.isTechnicalName(system) && wanted.indexOf(sid) === -1) wanted.push(sid)
     }
     if (wanted.length === 0) return
     sniNamesProc.command = ["bash", root.pluginDir + "/sni-names.sh"].concat(wanted)
@@ -215,7 +262,7 @@ BarWidget {
       root.refreshSniNames()
     }
   }
-  onTrayItemsChanged: sniNamesTimer.restart()
+  onTrayItemsChanged: { sniNamesTimer.restart(); root.checkMenuTargets() }
   Component.onCompleted: sniNamesTimer.restart()
   Process {
     id: sniNamesProc
@@ -241,7 +288,7 @@ BarWidget {
   function close() {
     gridOpen = false
     panelMode = "grid"
-    trayMenuOpen = false
+    closeMenus()
   }
   function toggle() { if (gridOpen) close(); else open() }
   // A tile's panel taking over closes the grid; the panel is anchored to the
@@ -249,6 +296,7 @@ BarWidget {
   function closeForPopoutSwitch() {
     gridOpen = false
     panelMode = "grid"
+    closeMenus()
   }
 
   function safeId(id) {
@@ -313,10 +361,13 @@ BarWidget {
   }
 
   function _findPressTarget(tile) {
+    if (!tile || !tile.activeItem) return null
     var target = null
     function seek(node, depth) {
-      if (!node || target || depth > 8) return
-      try { if (typeof node.triggerPress === "function" && node.visible) { target = node; return } } catch (e) {}
+      if (!node || target || depth > 16) return
+      // visible is not required: a widget hosted in the Cubby dock may be
+      // drawn at 0x0 and still expose triggerPress.
+      try { if (typeof node.triggerPress === "function") { target = node; return } } catch (e) {}
       var kids = null
       try { kids = node.children } catch (e2) { kids = null }
       if (!kids) return
@@ -326,32 +377,124 @@ BarWidget {
     return target
   }
 
-  function pressMember(id) {
-    var tile = tileFor(id)
-    if (!tile) {
-      console.log("CUBBY_PANEL " + id + " no-tile")
-      return
+  // Open a member the way the Omarchy bar itself does: shell.toggle /
+  // shell.summon (for bar-widget panels this calls bar.summonBarWidget,
+  // then item.open()). Omaphones uses that same path from its service
+  // (shell.summon(pluginId)). Button search and omarchy-shell IPC are
+  // fallbacks only. Logs CUBBY_PANEL <id> via=<method>.
+  function _systemOpenPanel(id) {
+    var bid = String(id || "")
+    if (!bid || !root.bar) return ""
+    var shell = root.bar.shell
+    if (shell && typeof shell.toggle === "function") {
+      try {
+        if (shell.toggle(bid) === true) return "shell.toggle"
+      } catch (e1) {}
     }
-    var target = root._findPressTarget(tile)
-    if (!target) {
-      console.log("CUBBY_PANEL " + id + " no-button")
-      return
+    if (shell && typeof shell.summon === "function") {
+      try {
+        if (shell.summon(bid) === true) return "shell.summon"
+      } catch (e2) {}
     }
-    target.triggerPress(Qt.LeftButton)
-    console.log("CUBBY_PANEL " + id + " pressed")
+    if (typeof root.bar.summonBarWidget === "function") {
+      try {
+        if (root.bar.summonBarWidget(bid) === true) return "bar.summonBarWidget"
+      } catch (e3) {}
+    }
+    if (typeof root.bar.findPanelWidget === "function") {
+      try {
+        var item = root.bar.findPanelWidget(bid)
+        if (item && typeof item.toggle === "function") { item.toggle(); return "widget.toggle" }
+        if (item && typeof item.open === "function") { item.open(); return "widget.open" }
+      } catch (e4) {}
+    }
+    return ""
   }
 
-  // 0.3.4 fix (achado na caixa, item 14): clique direito num tile não
-  // fazia nada. WidgetButton.triggerPress (base de todo ícone de widget
-  // da barra) já aceita o botão -- Qt.RightButton abre o próprio menu de
-  // contexto do plugin, exatamente como um clique direito nele faria na
-  // barra de verdade.
-  function pressMemberRight(id) {
-    var tile = tileFor(id)
-    if (!tile) return
-    var target = root._findPressTarget(tile)
-    if (!target) return
-    target.triggerPress(Qt.RightButton)
+  function offerKeepOnBar(id) {
+    console.log("CUBBY_PANEL " + id + " via=none")
+    var target = root.safeId(id)
+    var ourId = root.safeId(root.moduleName)
+    var script = (target && ourId)
+      ? "omarchy bar move \"" + target + "\" --before \"" + ourId + "\""
+      : ""
+    root.showToast(Strings.text.cannotOpenPanel, script, null, Strings.text.keepOnBar)
+  }
+
+  function pressMember(id) {
+    root.closeForPopoutSwitch()
+    var via = root._systemOpenPanel(id)
+    if (via) {
+      console.log("CUBBY_PANEL " + id + " via=" + via)
+      return
+    }
+    var tile = root.tileFor(id)
+    var target = tile ? root._findPressTarget(tile) : null
+    if (target) {
+      target.triggerPress(Qt.LeftButton)
+      console.log("CUBBY_PANEL " + id + " via=triggerPress")
+      return
+    }
+    var safe = root.safeId(id)
+    if (safe) {
+      root.runScript(["omarchy-shell", "shell", "toggle", safe], function(out, err, code) {
+        if (code === 0) console.log("CUBBY_PANEL " + id + " via=omarchy-shell.toggle")
+        else root.offerKeepOnBar(id)
+      })
+      return
+    }
+    root.offerKeepOnBar(id)
+  }
+
+  // Plugin tile right-click: a small Cubby menu (move back to the bar,
+  // Manage). The previous triggerPress(RightButton) path often did
+  // nothing — many plugins have no visible WidgetButton in the dock.
+  function openMemberMenu(id, anchor) {
+    if (root.dying) return
+    var safe = String(id || "")
+    root.closeMenus()
+    if (!safe) return
+    root.noteMenuAnchor(anchor)
+    root.memberMenuId = safe
+    root.menuKind = "member"
+  }
+
+  // Remember where the tile is, in the coordinates of the Cubby window (the
+  // menu layer covers that whole window, so scene coordinates are menu
+  // coordinates). With no tile, hang the menu from the card's top-right.
+  function noteMenuAnchor(anchor) {
+    var ok = false
+    try {
+      if (anchor && anchor.width > 0) {
+        var p = anchor.mapToItem(null, 0, 0)
+        root.menuAnchorX = p.x
+        root.menuAnchorY = p.y
+        root.menuAnchorW = anchor.width
+        root.menuAnchorH = anchor.height
+        ok = true
+      }
+    } catch (e) {}
+    if (!ok) {
+      root.menuAnchorX = card.cardOrigin.x + card.cardW - 40
+      root.menuAnchorY = card.cardOrigin.y + 4
+      root.menuAnchorW = 1
+      root.menuAnchorH = 1
+    }
+  }
+
+  // Hides whatever menu is open. The app menu's D-Bus handles are kept for
+  // 300 ms more, so an entry that was just triggered is not torn down
+  // before its call has gone out.
+  function closeMenus() {
+    trayMenuRetryTimer.stop()
+    var hadTray = root.menuKind === "tray" || root.activeTrayItem !== null
+    root.menuKind = ""
+    root.memberMenuId = ""
+    if (hadTray) trayMenuResetTimer.restart()
+  }
+
+  function pressMemberRight(id, anchor) {
+    root.openMemberMenu(id, anchor)
   }
 
   function logTiles() {
@@ -435,7 +578,7 @@ BarWidget {
     root.imageCache = nextImages
     root.glyphCache = next
   }
-  onMemberIdsChanged: { root.ensureGlyphsCaptured(); root.glyphRetries = 0; glyphRetry.restart() }
+  onMemberIdsChanged: { root.ensureGlyphsCaptured(); root.glyphRetries = 0; glyphRetry.restart(); root.checkMenuTargets() }
 
   // 0.3.7 fix (prova da caixa, 4.6): um ícone que acabou de entrar no
   // Cubby (logo depois do "Mover") às vezes ainda não desenhou o glifo e
@@ -1391,6 +1534,7 @@ BarWidget {
   // ------------------------------------------------------------------
   property string toastText: ""
   property string toastScript: ""
+  property string toastActionText: ""
   property bool toastVisible: false
   // 0.3.5 (prova da caixa): { id: "bar"|"cubby" } a gravar em seenMembers
   // SE o Desfazer deste toast específico rodar -- null quando a ação não
@@ -1403,10 +1547,11 @@ BarWidget {
     onTriggered: root.toastVisible = false
   }
 
-  function showToast(message, undoScript, revertSeen) {
+  function showToast(message, undoScript, revertSeen, actionText) {
     root.toastText = message
     root.toastScript = undoScript || ""
     root.toastRevertSeen = revertSeen || null
+    root.toastActionText = actionText || ""
     root.toastVisible = true
     toastTimer.restart()
   }
@@ -1531,11 +1676,6 @@ BarWidget {
 
   Component { id: submenuOpenerComponent; QsMenuOpener {} }
 
-  QtObject {
-    id: menuOwner
-    function close() { root.trayMenuOpen = false }
-  }
-
   QsMenuOpener {
     id: trayMenuOpener
     menu: root.activeTrayItem ? root.activeTrayItem.menu : null
@@ -1576,7 +1716,7 @@ BarWidget {
     activeTrayAnchor = null
     submenuStack = []
     gridOpen = false
-    trayMenuOpen = false
+    menuKind = ""
     if (sectionHost === sectionArea) sectionHost = null
   }
 
@@ -1699,6 +1839,9 @@ BarWidget {
     }
 
     onOpenChanged: {
+      // Whatever closes Cubby (the arrow, another panel, Escape, a click
+      // outside, IPC, the bar taking over) takes its menus with it.
+      if (!open) root.closeMenus()
       if (!root.bar) return
       if (open) root.bar.requestPopout(root)
       else if (root.bar.activePopout === root) root.bar.releasePopout(root)
@@ -1742,7 +1885,8 @@ BarWidget {
     Item {
       id: keyCatcher
       focus: true
-      Keys.onEscapePressed: root.close()
+      // Escape closes an open menu first, then Cubby.
+      Keys.onEscapePressed: { if (root.menuKind !== "") root.closeMenus(); else root.close() }
     }
 
     BorderSurface {
@@ -1886,8 +2030,9 @@ BarWidget {
             colorFor: function(id) { return root.iconColorFor(id) }
             imageFor: function(id) { return root.iconImageFor(id) }
             tooltipFor: function(name) { return Strings.fmt(Strings.text.tooltipOpen, [name]) }
+            boundsItem: page
             onTilePressed: function(id) { root.pressMember(id) }
-            onTileRightPressed: function(id) { root.pressMemberRight(id) }
+            onTileRightPressed: function(id, anchor) { root.openMemberMenu(id, anchor) }
           }
 
           // 0.3.4 fix (achado na caixa, item 16): Row com um único filho
@@ -1924,19 +2069,18 @@ BarWidget {
             surfaceColor: root.surfaceColor
             surfaceHoverColor: root.surfaceHoverColor
             isSni: true
-            nameFor: function(item) { return root.sniDisplayName(item) }
+            // Re-evaluate labels when sniNameMap fills in after sni-names.sh.
+            nameFor: { var _dep = root.sniNameMap; return function(item) { return root.sniDisplayName(item) } }
+            // Same source as omarchy.tray's TrayIcon: item.icon.
             iconFor: function(item) { return item && item.icon ? String(item.icon) : "" }
             tooltipFor: function(name) { return Strings.fmt(Strings.text.tooltipOpen, [name]) }
-            onTilePressed: function(item) {
-              if (item && item.onlyMenu) root.openTrayMenu(item, arrow)
+            boundsItem: page
+            onTilePressed: function(item, anchor) {
+              if (item && item.onlyMenu) root.openTrayMenu(item, anchor)
               else root.activateTray(item)
             }
-            onTileRightPressed: function(item) {
-              root.close()
-              Qt.callLater(function() {
-                if (root.dying) return
-                try { root.openTrayMenu(item, arrow) } catch (e) {}
-              })
+            onTileRightPressed: function(item, anchor) {
+              try { root.openTrayMenu(item, anchor) } catch (e) {}
             }
           }
 
@@ -2094,6 +2238,256 @@ BarWidget {
           onSelectAll: root.setAllBringChecked(true)
           onMove: root.startBringIcons(root.checkedBringIds())
           onDismiss: root.dismissBringScreen()
+        }
+      }
+    }
+
+    // ------------------------------------------------------------ Menus
+    // The right-click menus live INSIDE this window, above the panel, not
+    // in PopupCards of their own. A PopupCard registers with the bar as a
+    // second panel, and the bar answers by closing the active one -- Cubby
+    // (the old "first right-click closes Cubby"); it also grabs input on its
+    // own and could be left open behind a hidden window. In here there is
+    // one window, one input path, one menu (root.menuKind), and the style is
+    // the tray menu's own: same card (popups background, border at 45% of
+    // the foreground, 8 px padding, corner radius) and the same rows.
+    Item {
+      id: menuLayer
+      x: 0
+      y: 0
+      width: card.width
+      height: card.height
+      visible: card.open && root.menuKind !== ""
+
+      // Bounds the menu must stay inside: the window minus the bar strip.
+      readonly property real boundsX: outside.x + card.margin
+      readonly property real boundsY: outside.y + card.margin
+      readonly property real boundsW: Math.max(120, outside.width - card.margin * 2)
+      readonly property real boundsH: Math.max(120, outside.height - card.margin * 2)
+
+      // A click anywhere outside the menu closes the menu (and only it).
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        onPressed: function(mouse) { root.closeMenus(); mouse.accepted = true }
+      }
+
+      BorderSurface {
+        id: menuCard
+        readonly property bool isTray: root.menuKind === "tray"
+        readonly property var menuBorder: Border.localOrSurfaceSpec("popups", "border",
+          Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.45),
+          Commons.Color.popups.border, Math.max(1, Style.space(2)))
+        readonly property real vInset: contentTopInset + contentBottomInset
+        readonly property real wantW: isTray ? Style.space(232) : Style.space(200)
+        // Not trayMenuLayout.implicitHeight: that follows the card's own
+        // height (the list fills what the header leaves), which would loop.
+        readonly property real wantH: (isTray
+          ? trayMenuColumn.implicitHeight + (trayMenuHeader.visible ? trayMenuHeader.implicitHeight : 0)
+          : memberMenuColumn.implicitHeight) + vInset
+        property real shown: 1
+
+        width: Math.round(Math.min(wantW, menuLayer.boundsW))
+        height: Math.round(Math.min(wantH, Style.space(420), menuLayer.boundsH))
+        // Under the tile, centered on it; above it when there is no room
+        // below; always inside the bounds.
+        x: Math.round(Math.max(menuLayer.boundsX,
+          Math.min(root.menuAnchorX + root.menuAnchorW / 2 - width / 2,
+                   menuLayer.boundsX + menuLayer.boundsW - width)))
+        y: {
+          var below = root.menuAnchorY + root.menuAnchorH + 4
+          var above = root.menuAnchorY - height - 4
+          var top = (below + height <= menuLayer.boundsY + menuLayer.boundsH) ? below : above
+          return Math.round(Math.max(menuLayer.boundsY, Math.min(top, menuLayer.boundsY + menuLayer.boundsH - height)))
+        }
+        padding: Style.space(8)
+        radius: Style.cornerRadius
+        color: Commons.Color.popups.background
+        borderSpec: menuBorder
+        opacity: shown
+        scale: 0.97 + 0.03 * shown
+        transformOrigin: Item.Top
+
+        NumberAnimation {
+          id: menuFadeIn
+          target: menuCard
+          property: "shown"
+          from: 0
+          to: 1
+          duration: Style.duration(180)
+          easing.type: Easing.Bezier
+          easing.bezierCurve: Style.easeOut
+        }
+        Connections {
+          target: root
+          function onMenuKindChanged() { if (root.menuKind !== "") menuFadeIn.restart() }
+        }
+
+        // Clicks on the menu stay on the menu.
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.AllButtons
+          hoverEnabled: true
+        }
+
+        Item {
+          id: menuContent
+          anchors.fill: parent
+          anchors.topMargin: menuCard.contentTopInset
+          anchors.rightMargin: menuCard.contentRightInset
+          anchors.bottomMargin: menuCard.contentBottomInset
+          anchors.leftMargin: menuCard.contentLeftInset
+          LayoutMirroring.enabled: Commons.I18n.rightToLeft
+          LayoutMirroring.childrenInherit: true
+
+          // ---- Plugin tile menu
+          Column {
+            id: memberMenuColumn
+            visible: root.menuKind === "member"
+            width: parent.width
+            spacing: 0
+            CubbyMenuRow {
+              width: memberMenuColumn.width
+              text: Strings.text.moveBackToBar
+              onTriggered: {
+                var id = root.memberMenuId
+                root.closeMenus()
+                root.performSingleMove(id, false)
+                // Choosing a button closes the menu and Cubby. The Undo
+                // toast has a window of its own, so it still shows.
+                root.close()
+              }
+            }
+            CubbyMenuRow {
+              width: memberMenuColumn.width
+              text: Strings.text.manage
+              onTriggered: {
+                // Manage is a page inside Cubby: the menu closes and Cubby
+                // stays open, showing it.
+                root.closeMenus()
+                root.panelMode = "manage"
+              }
+            }
+          }
+
+          // ---- App (tray) menu, the tray's own layout
+          Column {
+            id: trayMenuLayout
+            visible: root.menuKind === "tray"
+            anchors.fill: parent
+            spacing: 0
+
+            // Header of a drilled-into submenu: where we are, and the way back.
+            Column {
+              id: trayMenuHeader
+              visible: root.submenuDepth > 0
+              width: trayMenuLayout.width
+              spacing: 0
+              CubbyMenuRow {
+                width: trayMenuHeader.width
+                text: root.currentTitle
+                onTriggered: {
+                  if (root.menuLevelSettling) return
+                  trayMenuFlick.contentY = 0
+                  root.leaveSubmenu()
+                }
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.left: parent.left
+                  width: Style.space(22)
+                  horizontalAlignment: Text.AlignHCenter
+                  textFormat: Text.PlainText
+                  text: Commons.I18n.rightToLeft ? "\u203a" : "\u2039"
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+              CubbyMenuRow {
+                width: trayMenuHeader.width
+                separator: true
+              }
+            }
+
+            Flickable {
+              id: trayMenuFlick
+              width: trayMenuLayout.width
+              height: Math.max(0, menuContent.height - (trayMenuHeader.visible ? trayMenuHeader.implicitHeight : 0))
+              contentWidth: width
+              contentHeight: trayMenuColumn.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              flickableDirection: Flickable.VerticalFlick
+              interactive: contentHeight > height
+
+              WheelScroll {
+                flickable: trayMenuFlick
+                stepHeight: Style.space(30)
+              }
+
+              Column {
+                id: trayMenuColumn
+                width: trayMenuFlick.width
+                spacing: 0
+                Repeater {
+                  model: root.currentChildren
+                  delegate: Item {
+                    id: menuRow
+                    required property var modelData
+                    required property int index
+                    readonly property string rowText: String(modelData.text || "")
+                    readonly property string activeTitle: root.activeTrayItem ? String(root.activeTrayItem.title || root.activeTrayItem.id || "") : ""
+                    // Both only describe the root menu; in a submenu the first
+                    // rows are real entries (same rule as Tray.qml).
+                    readonly property bool atRoot: root.submenuDepth === 0
+                    readonly property bool rootTitleEntry: atRoot && index === 0 && modelData.hasChildren && rowText.toLowerCase() === activeTitle.toLowerCase()
+                    readonly property bool leadingSeparator: atRoot && modelData.isSeparator && index <= 1
+                    readonly property bool hiddenRow: rootTitleEntry || leadingSeparator
+                    visible: !hiddenRow
+                    width: trayMenuColumn.width
+                    height: hiddenRow ? 0 : appRow.implicitHeight
+                    CubbyMenuRow {
+                      id: appRow
+                      width: parent.width
+                      visible: !menuRow.hiddenRow
+                      separator: menuRow.modelData.isSeparator
+                      rowEnabled: menuRow.modelData.enabled
+                      text: menuRow.rowText
+                      showCheck: menuRow.modelData.buttonType !== QsMenuButtonType.None
+                      checked: menuRow.modelData.checkState === Qt.Checked
+                      iconSource: String(menuRow.modelData.icon || "")
+                      submenu: menuRow.modelData.hasChildren
+                      onTriggered: {
+                        if (root.menuLevelSettling) return
+                        if (menuRow.modelData.hasChildren) {
+                          // Reset scroll BEFORE swapping the model: the swap
+                          // destroys this delegate and ids stop resolving.
+                          trayMenuFlick.contentY = 0
+                          var entry = menuRow.modelData
+                          var title = menuRow.rowText
+                          var opener = submenuOpenerComponent.createObject(root, { menu: entry })
+                          if (!opener) return
+                          var stack = root.submenuStack.slice()
+                          stack.push({ opener: opener, title: title })
+                          root.submenuStack = stack
+                          root.menuLevelSettling = true
+                          menuLevelSettleTimer.restart()
+                        } else {
+                          // Run the app's action, hide the menu, and close
+                          // Cubby as a left click on an app does, so the
+                          // app's window is not left under the overlay.
+                          menuRow.modelData.triggered()
+                          root.closeMenus()
+                          root.close()
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -2363,7 +2757,7 @@ BarWidget {
         width: undoCard.width
         visible: root.toastVisible
         text: root.toastText
-        undoText: Strings.text.undo
+        undoText: root.toastActionText || Strings.text.undo
         okColor: root.okColor
         accentColor: root.accentColor
         surfaceColor: root.surfaceColor
@@ -2371,78 +2765,6 @@ BarWidget {
         fontFamily: root.fontFamily
         textFontFamily: root.panelTextFontFamily
         onUndo: root.runUndo()
-      }
-    }
-  }
-
-  PopupCard {
-    id: trayMenuPopup
-    anchorItem: root.activeTrayAnchor || arrow
-    owner: menuOwner
-    bar: root.bar
-    open: root.trayMenuOpen && !root.dying
-    padding: Style.space(8)
-    contentWidth: trayMenuPopup.fittedContentWidth(Style.space(232))
-    contentHeight: trayMenuPopup.fittedContentHeight(trayMenuColumn.implicitHeight, Style.space(420))
-    onVisibleChanged: if (!visible && !root.dying) root.resetTrayMenu()
-
-    Flickable {
-      id: trayMenuFlick
-      anchors.fill: parent
-      contentWidth: width
-      contentHeight: trayMenuColumn.implicitHeight
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
-
-      Column {
-        id: trayMenuColumn
-        width: trayMenuFlick.width
-        spacing: 0
-        Repeater {
-          model: root.currentChildren
-          delegate: Item {
-            id: menuRow
-            required property var modelData
-            required property int index
-            readonly property string rowText: String(modelData.text || "")
-            readonly property bool hiddenRow: root.submenuDepth === 0 && modelData.isSeparator && index <= 1
-            visible: !hiddenRow
-            width: trayMenuColumn.width
-            implicitHeight: hiddenRow ? 0 : (modelData.isSeparator ? Style.space(8) : Style.space(30))
-            Text {
-              anchors.fill: parent
-              anchors.leftMargin: Style.space(8)
-              anchors.rightMargin: Style.space(8)
-              verticalAlignment: Text.AlignVCenter
-              visible: !menuRow.modelData.isSeparator
-              textFormat: Text.PlainText
-              text: menuRow.rowText
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-            MouseArea {
-              anchors.fill: parent
-              enabled: !menuRow.modelData.isSeparator && menuRow.modelData.enabled
-              onClicked: {
-                if (root.menuLevelSettling) return
-                if (menuRow.modelData.hasChildren) {
-                  var opener = submenuOpenerComponent.createObject(root, { menu: menuRow.modelData })
-                  if (!opener) return
-                  var stack = root.submenuStack.slice()
-                  stack.push({ opener: opener, title: menuRow.rowText })
-                  root.submenuStack = stack
-                  root.menuLevelSettling = true
-                  menuLevelSettleTimer.restart()
-                } else {
-                  menuRow.modelData.triggered()
-                  root.trayMenuOpen = false
-                }
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -2459,28 +2781,89 @@ BarWidget {
     }
   }
 
+  // Drops the app menu's handles a moment after the menu was hidden (see
+  // closeMenus). openTrayMenu stops it, so it never resets a menu that was
+  // opened in the meantime.
+  Timer {
+    id: trayMenuResetTimer
+    interval: 300
+    onTriggered: {
+      if (root.dying || root.menuKind === "tray") return
+      root.resetTrayMenu()
+      root.activeTrayItem = null
+      root.activeTrayAnchor = null
+    }
+  }
+
+  // An app that vanishes from the tray, or a plugin that leaves Cubby, while
+  // its menu is open: close the menu instead of showing a dead one.
+  // Called from the existing onTrayItemsChanged / onMemberIdsChanged: when the
+  // app or plugin a menu belongs to is gone, close the menu.
+  function checkMenuTargets() {
+    if (root.menuKind === "tray" && root.activeTrayItem) {
+      var list = root.trayItems
+      var found = false
+      for (var i = 0; list && i < list.length; i++) if (list[i] === root.activeTrayItem) found = true
+      if (!found) root.closeMenus()
+    } else if (root.menuKind === "member") {
+      var ids = root.memberIds
+      var has = false
+      for (var j = 0; ids && j < ids.length; j++) if (ids[j] === root.memberMenuId) has = true
+      if (!has) root.closeMenus()
+    }
+  }
+
   // 0.3.4 fix (achado na caixa, item 15): a primeira abertura do menu de
-  // um item da bandeja (trcc) vinha vazia -- trayMenuOpen = true mostrava
-  // o popup no mesmo tick em que activeTrayItem mudava, antes do
-  // QsMenuOpener (busca assíncrona via DBusMenu) terminar de popular
-  // children. Agora espera children > 0 (até ~400ms) antes de mostrar; se
-  // não vier nesse tempo, mostra do mesmo jeito (igual ao comportamento
-  // antigo, nunca pior).
+  // um item da bandeja (trcc) vinha vazia -- o menu aparecia no mesmo tick
+  // em que activeTrayItem mudava, antes do QsMenuOpener (busca assíncrona
+  // via DBusMenu) terminar de popular children. Agora espera children > 0
+  // (até ~400ms) antes de mostrar; se não vier nesse tempo, mostra do
+  // mesmo jeito (igual ao comportamento antigo, nunca pior).
   property int _trayMenuWaitTries: 0
+  // Same order as omarchy.tray's openTrayMenu in Tray.qml: the app's own
+  // context menu when it has no D-Bus menu, item.display() when the app
+  // draws one, otherwise the D-Bus menu rows (same rows and style as the
+  // tray's own menu), hung from the tile.
+  //
+  // The first two paths show a window of their own, so Cubby closes first
+  // and the app's menu opens after, never under or beside Cubby's overlay.
   function openTrayMenu(item, anchor) {
     if (dying || !item) return
+    root.closeMenus()
+    if (!item.hasMenu) {
+      var sid = String(item.id || "")
+      if (!sid) return
+      root.close()
+      Qt.callLater(function() {
+        if (!root.dying) root.runScript(["omarchy-tray-context-menu", sid], function() {})
+      })
+      return
+    }
+    if (!item.menu) {
+      root.close()
+      Qt.callLater(function() {
+        if (root.dying) return
+        try {
+          var win = arrow.QsWindow.window
+          var point = win.contentItem.mapFromItem(arrow, arrow.width / 2, arrow.height)
+          item.display(win, point.x, point.y)
+        } catch (e) {}
+      })
+      return
+    }
+    trayMenuResetTimer.stop()
     resetTrayMenu()
-    trayMenuOpen = false
     activeTrayItem = item
-    activeTrayAnchor = anchor
+    activeTrayAnchor = anchor || arrow
+    root.noteMenuAnchor(anchor)
     root._trayMenuWaitTries = 0
     root._tryShowTrayMenu()
   }
   function _tryShowTrayMenu() {
-    if (root.dying || !root.activeTrayItem) return
+    if (root.dying || !root.activeTrayItem || root.menuKind !== "") return
     var kids = trayMenuOpener.children
     if ((kids && kids.length > 0) || root._trayMenuWaitTries >= 8) {
-      root.trayMenuOpen = true
+      root.menuKind = "tray"
       return
     }
     root._trayMenuWaitTries += 1
@@ -2498,10 +2881,103 @@ BarWidget {
     close()
     Qt.callLater(function() {
       if (root.dying) return
-      try {
-        if (item.onlyMenu) root.openTrayMenu(item, arrow)
-        else item.activate()
-      } catch (e) {}
+      try { item.activate() } catch (e) {}
     })
+  }
+
+  // One row of the menus, in the exact layout and style of the rows in the
+  // Omarchy tray menu (plugins/bar/widgets/Tray.qml): 30 px rows, hover
+  // fill from Style.hoverFillFor, check column, icon, label in the bar font,
+  // submenu chevron, separator lines at 45% of the popup border.
+  component CubbyMenuRow: Item {
+    id: row
+    property string text: ""
+    property bool separator: false
+    property bool rowEnabled: true
+    property bool showCheck: false
+    property bool checked: false
+    property string iconSource: ""
+    property bool submenu: false
+    signal triggered()
+
+    implicitHeight: separator ? Style.space(11) : Style.space(30)
+    opacity: rowEnabled ? 1.0 : 0.45
+
+    Rectangle {
+      visible: row.separator
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(10)
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      height: 1
+      color: Commons.Color.popups.border
+      opacity: 0.45
+    }
+    Rectangle {
+      visible: !row.separator
+      anchors.fill: parent
+      radius: Math.max(2, Style.cornerRadius)
+      color: rowMouse.containsMouse && row.rowEnabled ? Style.hoverFillFor(root.foreground, root.foreground) : "transparent"
+    }
+    Text {
+      visible: !row.separator && row.showCheck
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      width: Style.space(22)
+      horizontalAlignment: Text.AlignHCenter
+      textFormat: Text.PlainText
+      text: row.checked ? "\uf00c" : ""
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+    Image {
+      id: rowIcon
+      visible: !row.separator && row.iconSource !== ""
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(24)
+      width: Style.space(16)
+      height: Style.space(16)
+      fillMode: Image.PreserveAspectFit
+      sourceSize.width: width * Screen.devicePixelRatio
+      sourceSize.height: height * Screen.devicePixelRatio
+      source: row.iconSource
+    }
+    Text {
+      visible: !row.separator
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: rowIcon.visible ? Style.space(46) : Style.space(28)
+      anchors.right: rowChevron.left
+      anchors.rightMargin: Style.space(8)
+      textFormat: Text.PlainText
+      text: row.text
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+    Text {
+      id: rowChevron
+      visible: !row.separator && row.submenu
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(10)
+      textFormat: Text.PlainText
+      text: Commons.I18n.rightToLeft ? "\u2039" : "\u203a"
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+    MouseArea {
+      id: rowMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      enabled: !row.separator && row.rowEnabled
+      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: row.triggered()
+    }
   }
 }

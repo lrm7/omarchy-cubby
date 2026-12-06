@@ -64,6 +64,7 @@ var en = {
   emptyHint: "or drag any bar icon onto the Cubby arrow",
 
   tooltipOpen: "Open {0} \u00b7 right-click for options",
+  moveBackToBar: "Move back to bar",
 
   bringScreenTitle: "Bring icons from my bar",
   firstRunTitle: "Tidy up your bar",
@@ -86,6 +87,7 @@ var en = {
   newIconTitle: "New icon: {0}",
   moveToCubby: "Move to Cubby",
   keepOnBar: "Keep on bar",
+  cannotOpenPanel: "Cubby can't open this panel. Keep it on the bar?",
 
   cannotSave: "Could not save",
   busy: "Working\u2026"
@@ -112,6 +114,7 @@ var pt = {
   emptyHint: "ou arraste um \u00edcone da barra para a seta do Cubby",
 
   tooltipOpen: "Abrir {0} \u00b7 clique direito para op\u00e7\u00f5es",
+  moveBackToBar: "Devolver para a barra",
 
   bringScreenTitle: "Trazer \u00edcones da barra",
   firstRunTitle: "Organize sua barra",
@@ -132,6 +135,7 @@ var pt = {
   newIconTitle: "Novo \u00edcone: {0}",
   moveToCubby: "Mover para o Cubby",
   keepOnBar: "Deixar na barra",
+  cannotOpenPanel: "A Cubby n\u00e3o conseguiu abrir este painel. Deixar na barra?",
 
   cannotSave: "N\u00e3o deu para salvar",
   busy: "Trabalhando\u2026"

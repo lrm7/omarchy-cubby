@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 — 2026-12-06
+
+- App names and icons come from the same tray fields Omarchy already uses (tooltip, title, and icon). A leftover unread counter such as `" (1)"` is stripped from the label. If that value is empty or only a technical name (`__main__.py`), Cubby falls back to the app's desktop or package name.
+- Opening a plugin tile uses Omarchy's own panel API (`shell.toggle` / `bar.summonBarWidget`), the same path as a bar icon click. If that fails, Cubby tries the plugin's click target, then offers to keep the icon on the bar.
+- The README is rewritten for new users (install options, how it works, troubleshooting, uninstall) and now has real screenshots.
+- After updating Cubby, restart the bar once (`omarchy-restart-shell`). A hot reload may keep the old widget code.
+- Hover tooltips stay fully inside the popup (they no longer clip on the first or last column). Long tile names wrap or ellipsize at two lines, without cutting a glyph in half.
+- Right-click on an app tile opens that app's own tray menu, the same way the Omarchy tray does. Right-click on a plugin tile offers to move it back to the bar, or to open Manage.
+- Right-click menus no longer close Cubby, no longer pile up, and no longer get stuck open. They are drawn inside the Cubby window (not as separate popups that the bar treats as another panel), one at a time. Click outside, Escape, picking an item, or closing Cubby closes them. They stay inside the screen, and use the Omarchy tray menu's own look (same card, border, rows, hover and font).
+- Cubby stays open while a menu is open. A click anywhere in Cubby outside the menu closes only the menu. Picking an item or button (an app's menu entry, "Move back to bar") closes the menu and Cubby; "Manage" closes the menu and shows the Manage page. Apps with no D-Bus menu (or that draw their own) get Cubby closed first, then their own menu.
+
+
 ## 0.4.0 — 2026-12-05
 
 First public release. Same reviewed code as the 0.3.7 candidate, with the public version number set to 0.4.0.

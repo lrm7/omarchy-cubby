@@ -32,14 +32,60 @@ Item {
   // SNI mode:
   property var iconFor: null
   property var tooltipFor: null
+  // Item that owns the visible popup (the page). Tooltips are clamped to
+  // this, with a 6px margin, so the first and last columns are not clipped.
+  property var boundsItem: null
 
-  signal tilePressed(var item)
-  signal tileRightPressed(var item)
+  signal tilePressed(var item, var anchor)
+  signal tileRightPressed(var item, var anchor)
 
   readonly property int cellWidth: Math.floor(width / Math.max(1, columns))
   readonly property int rowCount: Math.ceil((model ? model.length : 0) / Math.max(1, columns))
   implicitHeight: rowCount * 92
   height: implicitHeight
+  readonly property int tipMargin: 6
+
+  function tipBounds() { return root.boundsItem ? root.boundsItem : root }
+
+  function tipMaxWidth() {
+    var bounds = root.tipBounds()
+    var w = bounds && bounds.width ? bounds.width : root.width
+    return Math.max(40, w - root.tipMargin * 2)
+  }
+
+  // Keep a tooltip fully inside bounds, with a 6px margin. `desired` is the
+  // x of the tip relative to `tile` when the tip is centered on the tile.
+  function clampTipX(tile, tipW) {
+    var desired = (tile.width - tipW) / 2
+    var bounds = root.tipBounds()
+    var margin = root.tipMargin
+    try {
+      var p = tile.mapToItem(bounds, desired, 0)
+      var cx = Math.max(margin, Math.min(p.x, bounds.width - margin - tipW))
+      return bounds.mapToItem(tile, cx, 0).x
+    } catch (e) {
+      var minX = margin - tile.x
+      var maxX = root.width - margin - tipW - tile.x
+      if (maxX < minX) return minX
+      return Math.max(minX, Math.min(desired, maxX))
+    }
+  }
+
+  function clampTipY(tile, tipW, tipH) {
+    var desired = -tipH - 6
+    var bounds = root.tipBounds()
+    var margin = root.tipMargin
+    try {
+      var p = tile.mapToItem(bounds, 0, desired)
+      var cy = Math.max(margin, Math.min(p.y, bounds.height - margin - tipH))
+      return bounds.mapToItem(tile, 0, cy).y
+    } catch (e) {
+      var minY = margin - tile.y
+      var maxY = root.height - margin - tipH - tile.y
+      if (maxY < minY) return minY
+      return Math.max(minY, Math.min(desired, maxY))
+    }
+  }
 
   Grid {
     id: grid
@@ -109,18 +155,15 @@ Item {
 
             Text {
               anchors.horizontalCenter: parent.horizontalCenter
-              width: Math.min(84, parent.width - 4)
+              width: Math.max(20, parent.width - 8)
               horizontalAlignment: Text.AlignHCenter
               textFormat: Text.PlainText
               text: tile.tileName
               color: root.foreground
               font.family: root.textFontFamily
               font.pixelSize: 12
-              // 0.3.4 fix (diferença visual pedida): WordWrap só quebra em
-              // espaço -- um nome de uma palavra só ("Superwhisper",
-              // "CoolerControl") nunca quebrava e acabava cortado pelo
-              // elide. Wrap tenta quebrar na palavra e, se não couber,
-              // quebra no meio dela mesmo, sem cortar.
+              // Wrap at a word, or mid-word if one word is longer than the
+              // tile; never clip a glyph. At most two lines, then ellipsis.
               wrapMode: Text.Wrap
               maximumLineCount: 2
               elide: Text.ElideRight
@@ -128,19 +171,24 @@ Item {
           }
         }
 
-        // The hover tooltip ("Open <name> · right-click for options").
+        // Hover tooltip. Width is capped to the popup, and x/y are clamped
+        // so a first- or last-column tip is never clipped by the edge.
         Rectangle {
-          visible: tile.hovered && root.tooltipFor
-          x: (tile.width - width) / 2
-          y: -tooltipText.implicitHeight - 14
-          width: tooltipText.implicitWidth + 18
+          id: tip
+          visible: tile.hovered && root.tooltipFor && tooltipText.text !== ""
+          width: Math.min(tooltipText.implicitWidth + 18, root.tipMaxWidth())
           height: tooltipText.implicitHeight + 12
+          x: root.clampTipX(tile, width)
+          y: root.clampTipY(tile, width, height)
           radius: 7
           color: root.surfaceColor
           z: 10
           Text {
             id: tooltipText
             anchors.centerIn: parent
+            width: tip.width - 18
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
             text: root.tooltipFor ? String(root.tooltipFor(tile.tileName) || "") : ""
             color: root.foreground
@@ -157,11 +205,11 @@ Item {
           onExited: tile.hovered = false
           onClicked: function(mouse) {
             if (mouse.button === Qt.RightButton) {
-              root.tileRightPressed(tile.modelData)
+              root.tileRightPressed(tile.modelData, tile)
             } else if (mouse.button === Qt.MiddleButton && root.isSni) {
               try { tile.modelData.secondaryActivate() } catch (e) {}
             } else {
-              root.tilePressed(tile.modelData)
+              root.tilePressed(tile.modelData, tile)
             }
           }
         }

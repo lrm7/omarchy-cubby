@@ -2,52 +2,162 @@
 
 **A tray drawer for the Omarchy bar.**
 
-Your bar, decluttered. Import the icons already in your tray in one click.
+Cubby tucks the icons you rarely use into one arrow on your bar, so the bar stays clean and everything is still one click away. Import your tray in one click, and undo a move right after.
 
-<!-- GIF: one-click import and a plugin panel opening under the arrow. When the clip exists, use a short loop (about 6-8 s) here. The full 15-20 s take is described in gif-plano.md. Suggested markup: ![Cubby: import the icons already in your tray, then open a plugin panel under the arrow](docs/cubby.gif) -->
+<img src="docs/hero.png" width="840" alt="Cubby: a tray drawer for the Omarchy bar">
 
-![Cubby grid on the Omarchy bar](images/grid.png)
+## What Cubby is
 
-## What it does
-
-Cubby replaces the stock tray arrow on the Omarchy bar with its own icon when you import. Until you click **Move**, both arrows stay on the bar. Click the Cubby arrow and a grid opens under it, on the focused screen, aligned to the right.
+Cubby is an Omarchy Shell plugin (a bar widget). It replaces the stock tray arrow with its own icon once you import. Click the arrow and a grid opens right under it, on the screen you are using, aligned to the right.
 
 The grid holds:
 
-- the icons of your tray apps (system tray / SNI)
-- the bar plugins you've tucked away
+- **Apps**: the icons of your tray apps (the system tray, also called SNI).
+- **Plugins**: the bar plugins you have tucked away.
 
-Tray apps come first, then a thin divider, then the stored plugins. Each tile shows the real icon with its name underneath. Colored icons are on by default; you can turn them off so every tile uses one color.
+Stored plugins come first, then an APPS section with your tray apps. Each tile shows the real icon with its name underneath. Colorful icons are on by default. Cubby follows your active Omarchy theme.
 
-Click a plugin tile and the grid closes. That plugin's panel opens under the arrow, not off to the side.
+## Why use it
 
-It follows your active Omarchy theme.
-
-## Why Cubby
-
-No dragging icons in one by one, no default set to fix later. Cubby is built around one action: **import the icons already in your tray, in one click.** On first open, every icon currently in the tray starts selected, including ones already in a drawer. One click on **Move** puts them in the grid.
+- **One click to tidy up.** On first open, every icon currently in your tray starts selected. Click **Move** and they all go into the grid. No dragging them in one by one.
+- **Nothing is uninstalled.** Cubby only moves icons between your bar and the grid. You can put any of them back, and **Undo** is there right after a move, for a few seconds.
+- **It uses what Omarchy already provides.** App names and icons come from the system tray itself, and plugin panels open the same way a click on a bar icon would.
 
 ![First-run import](images/first-run-en.png)
 
 ## Install
+
+Pick one. All of them need Omarchy 4.5.0 or later (see [Compatibility](#compatibility)).
+
+**1. From the Omarchy plugin marketplace, with Outfit.** Open [Outfit](https://github.com/ctl0v0/outfit), search for **Cubby** and install it. (This works once Cubby's marketplace listing is approved. Until then, use option 2 or 3.)
+
+**2. With the `omarchy` command:**
 
 ```sh
 omarchy plugin add https://github.com/lrm7/omarchy-cubby.git
 omarchy plugin enable io.github.lrm7.cubby
 ```
 
-`plugin add` only clones the plugin. It stays off until you run `plugin enable`. The bar reloads Cubby on its own. You don't need `omarchy bar put` or a shell restart.
+`plugin add` only clones the plugin. It stays off until you run `plugin enable`. You don't need `omarchy bar put`.
 
-On first open, Cubby shows **Tidy up your bar**. Click **Move** to replace the stock tray arrow and import the selected icons, or choose **Skip for now**. The line under that button is **Your bar stays as it is.** You can bring icons later from **Manage** → **Bring more from my bar**.
-
-To bring the stock tray arrow back right after import, use **Undo**. Later, or from a terminal:
+**3. Manually, with git:**
 
 ```sh
-omarchy plugin enable omarchy.tray --before io.github.lrm7.cubby
-omarchy plugin disable io.github.lrm7.cubby
+git clone https://github.com/lrm7/omarchy-cubby.git ~/.config/omarchy/plugins/io.github.lrm7.cubby
+omarchy plugin enable io.github.lrm7.cubby
 ```
 
-Cubby also writes a `shell.json` backup to `~/.local/state/cubby/backups/` before each Move.
+### Restart the bar after installing or updating
+
+After you enable Cubby, and every time you update it, restart the bar once:
+
+```sh
+omarchy-restart-shell
+```
+
+A hot reload ("Local plugin changed") can keep running the old widget code, so new versions only load after a restart.
+
+### First open
+
+On first open, Cubby shows **Tidy up your bar**. Click **Move** to replace the stock tray arrow and import the selected icons, or choose **Skip for now**. The line under that button says **Your bar stays as it is.** You can bring icons later from **Manage** → **Bring more from my bar**.
+
+Before each Move, Cubby saves a copy of your `shell.json` to `~/.local/state/cubby/backups/`.
+
+## How it works
+
+### Open and close
+
+Left-click the Cubby arrow to open the grid. Click the arrow again, press **Esc**, or click outside to close it.
+
+<img src="docs/open.png" width="700" alt="Cubby open: plugins first, then an Apps section with tray apps">
+
+### Names and icons come from the system tray
+
+For an app tile, Cubby shows what Omarchy's own tray shows: the app's tooltip title (or its title, or its id) and the app's tray icon. A leftover unread counter such as `(1)` is dropped from the name. If that value is empty or only a technical name (for example `__main__.py`), Cubby falls back to the app's desktop or package name. Hover a tile to see a tooltip. Long names wrap onto two lines.
+
+### Click a tile
+
+- **App tile:** click for the app's main action. Middle-click for its secondary action.
+- **Plugin tile:** the grid closes and that plugin's own panel opens under the arrow.
+
+### Move icons into Cubby and back, with Undo
+
+- **Import in one click** from the first-run screen, or later from **Manage** → **Bring more from my bar**.
+- When a new icon appears on your bar after that, Cubby shows a small notice with **Move to Cubby** and **Keep on bar**.
+- Every move offers **Undo** for a few seconds, either way.
+- Undo puts icons back exactly as they were before that move.
+
+<img src="docs/undo.png" width="700" alt="Every move offers Undo for a few seconds, either way">
+
+### Right-click on an app
+
+Right-click an app tile and Cubby shows that app's own tray menu, the entries the app publishes, laid out like the Omarchy tray menu. Cubby stays open while the menu is open.
+
+- Click anywhere else in Cubby, or press **Esc**, and only the menu closes.
+- Pick an entry and both the menu and Cubby close.
+- Only one menu is open at a time.
+
+Some apps publish no menu over D-Bus, or draw their own. For those, Cubby closes first and then asks the app to show its menu, the same way the Omarchy tray does.
+
+### Right-click on a plugin
+
+Right-click a plugin tile for a small menu with two choices:
+
+- **Move back to bar** puts the icon back on the bar (with **Undo** for a few seconds) and closes Cubby.
+- **Manage** opens the Manage page inside Cubby.
+
+### The Manage page
+
+Open it from the **Manage** button in the grid header. It has two lists with counts, **On your bar** and **In Cubby**. Each row has a **Bar | Cubby** switch to move it. Changes apply right away, with no Save button. **Bring more from my bar** is at the bottom.
+
+<img src="docs/manage.png" width="700" alt="Manage Cubby: switch any icon between your bar and Cubby">
+
+### When a plugin panel will not open
+
+Cubby opens a plugin's panel the way a click on its bar icon would, trying these in order:
+
+1. Omarchy's own panel toggle (`shell.toggle`).
+2. Omarchy's summon call for the widget (`shell.summon` / `bar.summonBarWidget`).
+3. The plugin's own click target on the bar.
+4. The `omarchy-shell shell toggle <id>` command.
+
+If none of them works, Cubby asks **Cubby can't open this panel. Keep it on the bar?** with a **Keep on bar** button, which moves that icon back to the bar. Each open writes a `CUBBY_PANEL <id> via=<method>` line to the journal, which helps when reporting a problem.
+
+## Configuration
+
+There is no separate settings panel. **Manage** is for moving icons between the bar and Cubby.
+
+Colorful icons are on by default. To turn them off:
+
+```sh
+omarchy bar set io.github.lrm7.cubby colorIcons false --json
+```
+
+![Grid with colorful icons turned off](images/grid-plain-icons.png)
+
+Cubby shows English or Portuguese, following your system locale. Its own state lives under `~/.local/state/cubby/`. Please don't edit it by hand.
+
+## Compatibility
+
+Cubby is an Omarchy Shell plugin (Quickshell). It is not a Waybar module.
+
+It requires Omarchy 4.5.0 or later. It has been tested on Omarchy 4.5.0 and 4.6.0, with Quickshell 0.3.2. No extra packages are required.
+
+Cubby only uses Omarchy's own commands (`omarchy bar`, `omarchy plugin`) and its tray and panel APIs. It does not hard-code any plugin.
+
+## Troubleshooting
+
+- **Cubby does not show up, or still looks like the old version.** Restart the bar with `omarchy-restart-shell`.
+- **A plugin tile does not open its panel.** Cubby will usually offer to keep that icon on the bar. Please open an issue with the *Plugin not opening from Cubby* template. It asks for the plugin id, your Omarchy version and the `CUBBY_PANEL` log line:
+
+  ```sh
+  journalctl --user | grep CUBBY
+  ```
+
+- **An app shows a technical name.** Open an issue with the app's name and what Cubby shows.
+- **Back to the stock tray right after an import.** Use **Undo**, or see Uninstall below.
+
+Issues: <https://github.com/lrm7/omarchy-cubby/issues>
 
 ## Uninstall
 
@@ -70,40 +180,11 @@ omarchy plugin disable io.github.lrm7.cubby
 omarchy plugin remove io.github.lrm7.cubby
 ```
 
-## Usage
-
-- Left-click the Cubby arrow to open or close the grid. Esc or a click outside also closes it.
-- On first open, import the selected tray icons in one click with **Move**, or choose **Skip for now**.
-- Click a tray-app tile to trigger the app's primary action. Middle-click is the secondary action. Right-click closes the grid and opens the app's menu.
-- Click a stored-plugin tile to close the grid and open that plugin's panel under the arrow. Right-click a plugin tile for that plugin's context menu.
-- Each tile shows its name under the icon.
-- To return a plugin to the bar, use **Manage** and move it to **Bar**, or run `omarchy bar move <id> --before io.github.lrm7.cubby`.
-
-## Configuration
-
-There is no separate settings panel. **Manage** is for moving icons between the bar and Cubby.
-
-Colored icons are on by default. To turn them off:
-
-```sh
-omarchy bar set io.github.lrm7.cubby colorIcons false --json
-```
-
-![Grid with colorful icons turned off](images/grid-plain-icons.png)
-
-Cubby's own state lives under `~/.local/state/cubby/` (do not edit it by hand).
-
-## Compatibility
-
-Cubby is an Omarchy Shell plugin (Quickshell / Quattro). It is not a Waybar module.
-
-It requires Omarchy 4.5.0 or later. It has been tested on 4.5.0 and 4.6.0. No extra packages are required.
-
-The first public version is 0.4.0.
+If you installed by hand, delete `~/.config/omarchy/plugins/io.github.lrm7.cubby` instead. Cubby's state under `~/.local/state/cubby/` can be deleted too.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Cubby has no external dependencies beyond Omarchy itself.
 
 ## Notice
 
