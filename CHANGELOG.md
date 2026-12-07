@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-07
+
+- The public author name is now the GitHub handle `lrm7`, in `manifest.json` and in the LICENSE copyright line. No functional changes.
+
 ## 0.5.0 — 2026-12-06
 
 - **Removed: pulling icons out of other plugins' drawers (Pocket, Bar Folder, ...) and its Undo.** That feature (added in 0.3.7) had to change another plugin's own settings in `shell.json` together with Cubby's tray, in several steps. Omarchy 4.6 gives a bar widget no way to do that as one safe step: only a plugin of kind `bar` can edit the config in-process, and the shell's commands each change one thing. Rather than keep a best-effort version, Cubby no longer does it. `drawers.sh` is deleted.

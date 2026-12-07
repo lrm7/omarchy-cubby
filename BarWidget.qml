@@ -9,7 +9,7 @@ import qs.Ui
 import "Strings.js" as Strings
 
 // Cubby 0.3.3. One arrow on the bar, redesigned to Clara's cubby-ux
-// (trabalho/entrada/clara-cubby-ux, LEIAME.md) after Muryel rejected 0.3.2's
+// (trabalho/entrada/clara-cubby-ux, LEIAME.md) after lrm7 rejected 0.3.2's
 // UX on the real desk: a grid of real, FIXED-size icon+name tiles (never the
 // live widget itself, never live text, never an empty cell -- see
 // DIAGNOSTICO.md), "Manage" with two lists and a Bar|Cubby switch, a
@@ -678,7 +678,7 @@ BarWidget {
   }
 
   // ------------------------------------------------------------------
-  // 0.3.7: ícones coloridos (pedido do Muryel; regra 2 da Clara: "mantém a
+  // 0.3.7: ícones coloridos (pedido do lrm7; regra 2 da Clara: "mantém a
   // cor do próprio ícone"). Três fontes, nesta ordem, todas lidas UMA vez,
   // como o glifo (nunca uma cor viva):
   //  1. a cor com que o próprio plugin desenha o glifo na barra, quando ela
